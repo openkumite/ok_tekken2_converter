@@ -83,9 +83,19 @@ pub(crate) fn lighting(disc: &Disc, stage: usize) -> Result<Value> {
     }
     // C division (truncates)
     let (a, b) = ((((vx << 12) as f64) / vy as f64).trunc(), (((vz << 12) as f64) / vy as f64).trunc());
+    // the light matrix (0x800709A4): light 1 towards (cos(e - 0x800) cos c, sin c, sin(e - 0x800) cos c) on the
+    // cosine table 0x800575A4 (each product >> 12, toward 0), coloured R +0x12, G +0x11, B +0x10; light 3 from above
+    // at half that (stage 4: R at 3/4 of it, rounded down to a multiple of 3)
+    let cos = py_slice(&disc.exe, off(0x800575A4), off(0x800575A4) + 0x2000);
+    let t = |a: i64| i16_(cos, 2 * (a & 0xFFF) as usize).map(i64::from);
+    let (c, e) = (h(12), h(14) - 0x800);
+    let (cc, sc, ce, se) = (t(c)?, t(c - 0x400)?, t(e)?, t(e - 0x400)?);
+    let key = [f[0x12], f[0x11], f[0x10]];
+    let fill = [if stage == 4 { (key[0] >> 2) * 3 } else { key[0] >> 1 }, key[1] >> 1, key[2] >> 1];
     Ok(json!({"model_rgb": f[0..3], "shadow_rgb": f[4..7], "shadow_angles": [sh, sl], "shadow_dir": [vx, vy, vz],
               "shadow": [a / 4096.0, b / 4096.0], "light_angles": [h(14), h(12)], "light_rgb": f[16..19],
-              "ambient": u16_(f, 20)? >> 4, "unit": 128,
+              "ambient": u16_(f, 20)? >> 4, "unit": 128, "key_rgb": key, "key_direction": [ce * cc / 4096, sc, se * cc / 4096],
+              "fill_rgb": fill,
               "note": "shadow: game axes (y down) x -= y * shadow[0], z -= y * shadow[1]; glTF x += y * s0, z -= y * s1"}))
 }
 
