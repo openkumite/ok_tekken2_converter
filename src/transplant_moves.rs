@@ -892,6 +892,26 @@ pub fn build(
     Ok((out, moves))
 }
 
+/// The win poses that fire the beam from the head (0x8007570C: slot 0x19B's move, Devil's and Angel's, when it has
+/// +0x12 bit 0x10 and a striking bone 0x14 at +0x25..+0x28): [move of `set`, first and last active frame] each.
+pub fn beam(t2: &T2Set, set: &Value) -> Result<Vec<Value>> {
+    let Some(first) = t2.slot(0x19B)?.filter(|&r| {
+        let b = t2.raw(r);
+        b.get(0x12).is_some_and(|f| f & 0x10 != 0) && b.get(0x25..0x29).is_some_and(|s| s.contains(&0x14))
+    }) else {
+        return Ok(vec![]);
+    };
+    let (a0, a1) = t2.fields(first)?.active;
+    let mut out = Vec::new();
+    for (k, alias) in WIN_POSES.into_iter().enumerate() {
+        let a = &set["aliases"][alias];
+        if t2.slot(0x19B + k as i64)? == Some(first) && a["bank"] == "own" {
+            out.push(json!([a["move"], a0, a1]));
+        }
+    }
+    Ok(out)
+}
+
 /// No move of the donor's own stays (#302): an alias a button enters (the set's lists, common.json's, the shared
 /// ones) for a donor move playing one of its own motions (attacks, taunts, stances, chain throws) or one going on into
 /// those without a button is off, and so is a throw's link into one of the donor's own throws: the engine takes no
