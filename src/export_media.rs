@@ -334,23 +334,12 @@ fn export_pictures(ctx: &Ctx, disc: &Disc, names: &HashMap<i64, String>, outdir:
     sets.push(json!({"name": "Stage panoramas", "images": imgs}));
     let mut imgs = Vec::new();
     for b in 0..t2::BLOCKS {
-        let frames = nlz_frames(disc.rec(t2::BLOCK0 + 8 * b + 4)?)?;
-        if frames.is_empty() {
+        let Some((all, n)) =
+            sparks(disc.rec(t2::BLOCK0 + 8 * b + 4)?, [128; 3]).with_context(|| format!("block {b}"))?
+        else {
             continue;
-        }
-        // np.concatenate(frames, 1)
-        let h = frames[0].h;
-        if frames.iter().any(|f| f.h != h) {
-            bail!("block {b}'s spark frames differ in height");
-        }
-        let mut all = Rgba::new(frames.iter().map(|f| f.w).sum(), h);
-        let mut x = 0;
-        for f in &frames {
-            all.paste(x, 0, f.w, h, f, 0, 0)?;
-            x += f.w;
-        }
-        let meta =
-            json!({"name": format!("{} · {} frames", block_name(b, names), frames.len()), "frames": frames.len()});
+        };
+        let meta = json!({"name": format!("{} · {n} frames", block_name(b, names)), "frames": n});
         if let Some(e) = sv.save("sparks", &format!("block_{b:02}"), &all, meta)? {
             imgs.push(e);
         }
@@ -360,17 +349,48 @@ fn export_pictures(ctx: &Ctx, disc: &Disc, names: &HashMap<i64, String>, outdir:
 }
 
 /// Block +4: "nlz ", u32 size, an LZ stream (0x8006C46C) of 32 x 32 4-bit TIMs: the character's hit spark frames,
-/// uploaded one by one by 0x80087280 / 0x800873B8 / 0x80087518 at the offsets they are given.
-fn nlz_frames(rec: &[u8]) -> Result<Vec<Rgba>> {
+/// uploaded one by one by 0x80087280 / 0x800873B8 / 0x80087518 at the offsets they are given; their CLUTs times
+/// `tint` (128 the whole: [`tinted`]). The frames side by side in one picture, and how many; None: no frames.
+pub(crate) fn sparks(rec: &[u8], tint: [u8; 3]) -> Result<Option<(Rgba, usize)>> {
     if rec.get(..4) != Some(b"nlz ") {
-        return Ok(vec![]);
+        return Ok(None);
     }
     let (out, _) = lz(rec, 4, LZ_LIMIT).map_err(|_| anyhow::anyhow!("an \"nlz \" stream runs past its record"))?;
-    walk_tims(&out.unwrap_or_default())
-        .iter()
+    let frames = walk_tims(&out.unwrap_or_default())
+        .into_iter()
         .filter(|t| t.img.is_some())
-        .map(|t| render(t)?.context("a 24-bit spark frame"))
-        .collect()
+        .map(|mut t| {
+            if let Some(c) = t.clut.as_mut() {
+                for w in c.px.as_chunks_mut::<2>().0 {
+                    *w = tinted(u16::from_le_bytes(*w), tint).to_le_bytes();
+                }
+            }
+            render(&t)?.context("a 24-bit spark frame")
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let Some(h) = frames.first().map(|f| f.h) else { return Ok(None) };
+    // np.concatenate(frames, 1)
+    if frames.iter().any(|f| f.h != h) {
+        bail!("the spark frames differ in height");
+    }
+    let mut all = Rgba::new(frames.iter().map(|f| f.w).sum(), h);
+    let mut x = 0;
+    for f in &frames {
+        all.paste(x, 0, f.w, h, f, 0, 0)?;
+        x += f.w;
+    }
+    Ok(Some((all, frames.len())))
+}
+
+/// A spark's CLUT colour times `tint` (r, g, b; 128 the whole) as 0x80087518 recolours it: each channel clamped to
+/// 31, the semi-transparency bit kept, one gone black made 0x0400 (black is see-through); black stays black.
+fn tinted(c: u16, tint: [u8; 3]) -> u16 {
+    if c == 0 {
+        return 0;
+    }
+    let ch = |s: u32, t: u8| ((u32::from((c >> s) & 31) * u32::from(t)) >> 7).min(31) as u16;
+    let v = (c & 0x8000) | ch(0, tint[0]) | (ch(5, tint[1]) << 5) | (ch(10, tint[2]) << 10);
+    if v & 0x7FFF == 0 { v | 0x0400 } else { v }
 }
 
 pub fn main(args: &[String]) -> Result<()> {
@@ -436,4 +456,19 @@ pub fn run(
         idx.insert("pictures".into(), json!(export_pictures(ctx, &disc, &names, &join(dir, "pictures"))?));
     }
     write_json(ctx.out, &ipath, &index, pyjson::INDENT1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::tinted;
+
+    /// 0x80087518's recolouring: 128 keeps a colour; channels scale and clamp at 31; the transparency bit stays; a
+    /// colour scaled to black is 0x0400, black itself stays see-through.
+    #[test]
+    fn spark_tint() {
+        assert_eq!(tinted(0x7FFF, [128; 3]), 0x7FFF);
+        assert_eq!(tinted(0x8000 | 16 << 10 | 10 << 5 | 20, [128, 64, 255]), 0x8000 | 31 << 10 | 5 << 5 | 20);
+        assert_eq!(tinted(1, [64, 128, 128]), 0x0400);
+        assert_eq!(tinted(0, [255; 3]), 0);
+    }
 }
