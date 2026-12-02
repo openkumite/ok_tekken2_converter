@@ -1834,7 +1834,7 @@ fn transplant_fighter(
     let spark = if JACKS.contains(&t2id) {
         effects["characters"].get(donor_model.to_string()).cloned()
     } else {
-        own_spark(disc, assets, block, t2id, record)?
+        own_spark(disc, assets, block, t2id, record, tm::beam(&t2set, &out)?)?
     };
     if let Some(spark) = spark {
         obj(&mut effects["characters"])?.insert(record.to_string(), spark);
@@ -1849,17 +1849,53 @@ const SPARKS: u32 = 0x80056A8C;
 
 /// Block `block`'s own character spark (block +4's frames tinted by its character's row of [`SPARKS`]), one frame a
 /// frame, in a picture of its own (`pictures/effects/t2_spark_NNN.png`), and its hit light; None: the block has none.
-fn own_spark(disc: &Disc, assets: &dyn Vfs, block: usize, t2id: i64, record: usize) -> Result<Option<Value>> {
+/// With `beam` (its win poses' [move, first and last active frame], [`tm::beam`]) a cell more: the beam's picture,
+/// its 16 texels down the cell (the engine draws a cell's rows across the beam).
+fn own_spark(
+    disc: &Disc,
+    assets: &dyn Vfs,
+    block: usize,
+    t2id: i64,
+    record: usize,
+    beam: Vec<Value>,
+) -> Result<Option<Value>> {
     let row = SPARKS + 20 * t2id as u32;
     let byte = |k: u32| disc.u8(row + k);
-    let Some((frames, n)) = em::sparks(disc.rec(t2::BLOCK0 + 8 * block + 4)?, [byte(0)?, byte(1)?, byte(2)?])? else {
+    let Some((mut frames, n)) = em::sparks(disc.rec(t2::BLOCK0 + 8 * block + 4)?, [byte(0)?, byte(1)?, byte(2)?])?
+    else {
         return Ok(None);
     };
+    let cols = n + usize::from(!beam.is_empty());
+    if !beam.is_empty() {
+        let (w, h) = (frames.w / n.max(1), frames.h);
+        let mut all = Rgba::new(w * cols, h);
+        all.paste(0, 0, frames.w, h, &frames, 0, 0)?;
+        for y in 0..h {
+            let t = (y * 16 / h.max(1)) as u32;
+            let c = disc.u16(BEAM[1] + 2 * u32::from(disc.u8(BEAM[0] + t / 2)? >> (4 * (t % 2)) & 15))?;
+            let mut rgb = [0u8; 3];
+            for (k, v) in rgb.iter_mut().enumerate() {
+                *v = ((u32::from(c >> (5 * k) & 31) * 8 * u32::from(disc.u8(BEAM[2] + k as u32)?)) >> 7).min(255) as u8;
+            }
+            for x in 0..w {
+                all.set(n * w + x, y, [rgb[0], rgb[1], rgb[2], 255]);
+            }
+        }
+        frames = all;
+    }
     let file = format!("t2_spark_{record:03}.png");
     pil::save_png(&frames, assets, &join("pictures/effects", &file))?;
-    Ok(Some(json!({"cells": (0..n).collect::<Vec<_>>(), "life": n, "light": [byte(5)?, byte(6)?, byte(7)?],
-                   "sheet": {"file": file, "cols": n, "rows": 1}})))
+    let mut spark = json!({"cells": (0..n).collect::<Vec<_>>(), "life": n, "light": [byte(5)?, byte(6)?, byte(7)?],
+                           "sheet": {"file": file, "cols": cols, "rows": 1}});
+    if !beam.is_empty() {
+        spark["beam"] = json!({"cell": n, "moves": beam});
+    }
+    Ok(Some(spark))
 }
+
+/// The beam's picture (0x80074F50 uploads it): a 16 x 1 4-bit texture (0x800528B8) and its CLUT (0x80052898), drawn
+/// in colour 0x800528C0 (128 the whole) at its brightest (0x80075D38).
+const BEAM: [u32; 3] = [0x800528B8, 0x80052898, 0x800528C0];
 
 /// Kazuya's and Jun's portrait glows, chosen by eye; the others' from the face
 fn glow_of(cid: i64) -> Option<[i64; 3]> {

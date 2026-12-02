@@ -45,7 +45,8 @@ pub const FORMAT: i64 = 1;
 /// 14: the 3+4 of the shared list (cond 0x35: P.Jack's Giant Foot Stomp, Jun's 3+4); no guard is unblockable.
 /// 15: the win poses' timed properties, op 5 the dust at a bone (P.Jack's flight).
 /// 16: the Tekken 2 backdash under Tekken 3's backdash alias (30): Tekken Ball's back-step push.
-pub const INSTALL: i64 = 16;
+/// 17: Devil's and Angel's win pose beam (effects.json `beam`, its picture a cell of their spark's).
+pub const INSTALL: i64 = 17;
 /// What a pack's manifest names it.
 pub const KIND: &str = "t2";
 /// The disc's files a pack keeps (the pack's name, the disc's).

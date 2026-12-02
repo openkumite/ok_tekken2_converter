@@ -280,6 +280,16 @@ Tekken 2's select face (record 19).
       - Clips: 0 stance, 1 spread, 2 close, 3 spread held, 4 take off, 5 flap, 6 fold, 7 unfold.
       - Mode 0's clip 0 follows the stance motion's frame in the stance (else holds its first frame).
   - Chains: their joints and baked tracks (see part 2).
+- **The beam** (0x8007570C, each fighter each frame): a move with +0x12 bit 0x10 and a striking bone 0x14 at
+  +0x25..+0x28 fires it in its active window when it is slot 0x59C's, 0x59D's or 0x19B's move (kinds 1, 2, 3). Only
+  Devil's and Angel's first and third win poses (0x19B, 0x19D: one move) have it, active 118-250; Tekken 2 has no beam
+  attack (no Inferno). Kind 3 (0x80076598): 140 behind and 100 over the head (bone +0x25), 200 a frame straight up for
+  9 frames, then its top turns 0x200 a frame about the facing (back at ±0x3000) and leans by rand() & 0x3FF along that
+  way (as Tekken Tag's 0x378C48, which has 160 and 800). Drawn (0x80075D38 -> 0x800750A0) on the window's frames after
+  the first: 4 added FT4 quads along it, w / 4 wide, w = 130 t + 70, colour (255, 255, 0) x t, t = its frames left of
+  the window + 30 over those; the picture a 16 x 1 ramp (0x80074F50). In OpenKumite: effects.json `beam` of the
+  fighter (its cell, a cell more of its spark's picture, and the win poses' moves and window), drawn by the engine.
+  (A wider beam from farther off with +0x97, the model scaled by an option.)
 - **Select screens:** the Tekken 2 fighters have their own page. The character select's rows 2 / 3 hold 8 faces each
   (Tekken 2's select order). The VS grid's page 2 keeps the original's 7 x 3 layout (`grid_slot` [row, column]).
   Up / Down moves on through the pages; the page shown is the last moved cursor's.
