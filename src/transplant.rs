@@ -1815,14 +1815,38 @@ fn transplant_fighter(
     models.retain(|m| int(&m["model_record"]) != record as i64);
     models.push(json!({"model_record": record, "glb": format!("model_{record:03}.glb"), "size_percent": 100, "moveset_file": format!("movesets/{set_file}")}));
     write_json(assets, rp, &roster, pyjson::INDENT1)?;
-    // its heavy hits (21 or more, 0x80076C28) show the donor's character spark and light, as Tekken 3's fighters do
+    // its heavy hits (21 or more, 0x80076C28) show its character spark and light, as Tekken 3's fighters do: its own
+    // (the Jacks' their donor's, as Tekken Tag's arcade game has them)
     let ep = "pictures/effects/effects.json";
     let mut effects = load_json(assets, ep)?;
-    if let Some(spark) = effects["characters"].get(donor_model.to_string()).cloned() {
+    let spark = if JACKS.contains(&t2id) {
+        effects["characters"].get(donor_model.to_string()).cloned()
+    } else {
+        own_spark(disc, assets, block, t2id, record)?
+    };
+    if let Some(spark) = spark {
         obj(&mut effects["characters"])?.insert(record.to_string(), spark);
         write_json(assets, ep, &effects, pyjson::INDENT1)?;
     }
     Ok(moves.len())
+}
+
+/// Per Tekken 2 character (+0x1A), 20 bytes: its spark frames' tint (r, g, b; 128 the whole), +5 its hit light's
+/// colour (0x80085194 hands them to 0x80087518).
+const SPARKS: u32 = 0x80056A8C;
+
+/// Block `block`'s own character spark (block +4's frames tinted by its character's row of [`SPARKS`]), one frame a
+/// frame, in a picture of its own (`pictures/effects/t2_spark_NNN.png`), and its hit light; None: the block has none.
+fn own_spark(disc: &Disc, assets: &dyn Vfs, block: usize, t2id: i64, record: usize) -> Result<Option<Value>> {
+    let row = SPARKS + 20 * t2id as u32;
+    let byte = |k: u32| disc.u8(row + k);
+    let Some((frames, n)) = em::sparks(disc.rec(t2::BLOCK0 + 8 * block + 4)?, [byte(0)?, byte(1)?, byte(2)?])? else {
+        return Ok(None);
+    };
+    let file = format!("t2_spark_{record:03}.png");
+    pil::save_png(&frames, assets, &join("pictures/effects", &file))?;
+    Ok(Some(json!({"cells": (0..n).collect::<Vec<_>>(), "life": n, "light": [byte(5)?, byte(6)?, byte(7)?],
+                   "sheet": {"file": file, "cols": n, "rows": 1}})))
 }
 
 /// Kazuya's and Jun's portrait glows, chosen by eye; the others' from the face
