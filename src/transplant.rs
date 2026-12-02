@@ -1007,13 +1007,25 @@ fn transplant_stage(disc: &Disc, assets: &dyn Vfs, port_id: i64, stage: &Stage) 
     let s = |k: usize| light["shadow"][k].as_f64().unwrap_or(0.0);
     let shadow = json!({"toward": [-s(0), 1.0, s(1)], "colour": light["shadow_rgb"],
                         "source": "Tekken 2 stage lighting 0x800A1030 (shadow angles, shadow colour)"});
+    // the fighters' light as Tekken 3's stages have it (0x800709A4): the model colour, light 1 and the ambient, light
+    // 3 from above; on Lei's stage (its floor's CLUT animations) light 3 goes from red to green and back with the
+    // neon's blend, f = (cos p + 1) / 2, p += 0x11 a frame (0x80070F74: 0x8004EC08 to 0x8004EC0C)
+    let mut lit = json!({"material_rgbc": light["model_rgb"], "key_color_rgb": light["key_rgb"],
+                       "key_direction_raw": light["key_direction"], "ambient": light["ambient"].as_u64().unwrap_or(0) << 4,
+                       "fill_rgb": light["fill_rgb"], "source": "Tekken 2 stage lighting 0x800A1030 (0x800709A4)"});
+    if crate::export_stages::describe(disc.rec(t2::BLOCK0 + 8 * *block + 1)?)?.extra != 0 {
+        let c = |a: u32| {
+            disc.exe.get(off(a)..off(a) + 3).map(<[u8]>::to_vec).context("the EXE is short of the light's colours")
+        };
+        lit["fill_pulse"] = json!({"from": c(0x8004EC08)?, "to": c(0x8004EC0C)?, "step": 0x11});
+    }
     let sp = "gamedata/stages.json";
     let mut stages = load_json(assets, sp)?;
     let l = list(&mut stages["stages"])?;
     l.retain(|x| x.get("id") != Some(&json!(port_id)));
     l.push(json!({"id": port_id, "name": name, "glb": format!("stage_{port_id:02}.glb"),
                   "source": format!("Tekken 2 stage {t2stage}, block {block}"), "home_characters": homes, "home_names": home_names,
-                  "shadow": shadow}));
+                  "shadow": shadow, "light": lit}));
     write_json(assets, sp, &stages, pyjson::INDENT1)
 }
 
