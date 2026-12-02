@@ -40,8 +40,8 @@ pub const FORMAT: i64 = 1;
 /// chain throws), its stance's commands go to Tekken 2's. 9: Angel's and Alex's moves pass Devil's and Roger's
 /// character gates (the fighter's select slot). 10: an off alias is the Tekken 2 move its inputs play (from a crouch,
 /// the full crouch's: d+2 is its crouching 2). 11: the heavy hits' character spark and light, the fighter's own (block
-/// +4's frames, the Jacks' their donor's).
-pub const INSTALL: i64 = 11;
+/// +4's frames, the Jacks' their donor's). 12: the floors lit per vertex as the game lights them (`floor_shading`).
+pub const INSTALL: i64 = 12;
 /// What a pack's manifest names it.
 pub const KIND: &str = "t2";
 /// The disc's files a pack keeps (the pack's name, the disc's).

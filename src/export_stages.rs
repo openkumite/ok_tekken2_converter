@@ -322,7 +322,8 @@ fn floor_div(a: i64, b: i64) -> i64 {
 }
 
 /// port: OpenKumite's layout instead (a camera-centred 'sky' drawn first, 3 x 3 copies of the floor map clipped
-/// by the engine to the 10 x 10 tile patch, the floor lighting baked, a white texel for the fills).
+/// by the engine to the 10 x 10 tile patch, the floor's vertex colours as the game's (`floor_shading`), a white texel for
+/// the fills).
 pub fn convert(
     disc: &Disc,
     stage: usize,
@@ -367,7 +368,7 @@ pub fn convert(
                 let (cu, cv) =
                     (floor_div((rot[q] & 0xff) as i64 * (n - 1), 63), floor_div((rot[q] >> 8) as i64 * (n - 1), 63));
                 pos.push(mv3(&C, &[((i + dx) * tile) as f64, 0.0, ((j + dz) * tile) as f64]).map(|v| SCALE * v));
-                // the port lights the floor itself (extras floor_light)
+                // the port lights the floor itself (extras floor_shading)
                 uvs.push([(ax as f64 + cu as f64 + 0.5) / wf, (ay as f64 + cv as f64 + 0.5) / hf]);
                 cols.push([1.0; 4]);
             }
@@ -488,7 +489,12 @@ pub fn convert(
             );
         }
         let floor = g.acc_u32(&idx[..n_floor], Some(34963));
-        let light = json!({"mode": info.mode, "shade": info.shade, "table": step(&fade, 32)});
+        // the floor's vertex colours as the game works them out each frame (read as ok_tekken3_converter's
+        // `floor_shading`): the module docs' modes on the 11 x 11 vertices round the fighters' midpoint snapped to
+        // whole tiles (0x80082E60, 0x8008364C); mode 0's product rounded toward 0 (0x800832D4), from the depth 10000
+        let light = json!({"mode": info.mode, "shade": info.shade, "tile": tile, "spot": [0x0800_0000, 0x7A12_0000],
+                           "cap": 0xC0, "true_ogre_cap": 0xC0, "fade": fade, "fade_depth": [10000, 10000],
+                           "round_to_zero": true, "fade_near": 10000});
         let j = &mut g.j;
         j.insert(
             "meshes".into(),
@@ -499,7 +505,7 @@ pub fn convert(
         let period = 10.0 * tile as f64 * SCALE;
         j.insert("scenes".into(), json!([{"name": name, "nodes": [0, 1], "extras": {
             "game": "tekken2", "camera_drum": true, "drum_before_floor": true, "drum_y_scale": 1.0,
-            "floor_period": [period, period], "floor_patch": [tile as f64 * SCALE, 10], "floor_light": light,
+            "floor_period": [period, period], "floor_patch": [tile as f64 * SCALE, 10], "floor_shading": light,
             "note": "sky: a unit drum centred on the camera, drawn first without depth; floor: shown on the 10 x 10 tile patch around the fighters' midpoint snapped to whole tiles (the copies repeat every floor_period)"}}]));
         if !channels.is_empty() {
             j["scenes"][0]["extras"]["channels"] = json!(channels);
