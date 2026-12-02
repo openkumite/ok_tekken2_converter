@@ -201,9 +201,11 @@ Tekken 2's select face (record 19).
     comes at the impact property. Throw damage is move +0xE's low byte (the high bits are flags). Throws entered by
     motion inputs (cmd 0xFFxx) are not taken yet, as no motion-input command is.
   - Timed properties: move +0x1C indexes the +7 table at header +0x18, 4-byte {u16 frame, u8 arg, u8 op} up to a
-    zero word. Op 3 = Tekken 3's op 8 (effect at a bone), op 1 = op 6, op 0 (arg 4) = the impact.
+    zero word. Op 3 = Tekken 3's op 8 (effect at a bone), op 1 = op 6, op 5 = op 0x0A (the dust at a bone; only
+    P.Jack's flight win pose has it, at his feet 14 / 17 every 10 frames from 155), op 0 (arg 4) = the impact. Over
+    every move the fighters reach and their win poses only ops 0, 1 and 5 occur.
   - Win poses: slots 0x19B..0x19E, picked by a held □ / △ / × / ○ (0x8006752C; pad 0x800D2D0C / 0x2D0E), become
-    Tekken 3's 0xD67..0xD6A with their voice scripts. Tekken 2 has no intros (slot 0, a round's first move, is the
+    Tekken 3's 0xD67..0xD6A with their voice scripts and timed properties. Tekken 2 has no intros (slot 0, a round's first move, is the
     stance's motion): Tekken 3's intro aliases 0..2 are the stance.
   - Jump attacks (byte +0x13 = 9) are taken with Tekken 3's airborne posture; plain jumps stay the donor's.
   - Movement: f / b / the dashes into a move that is not an attack track as Tekken 3's walks (transition 0x18). The

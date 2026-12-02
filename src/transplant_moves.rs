@@ -33,11 +33,13 @@ const SHARED: u32 = 0x80047488;
 const REACTIONS: u32 = 0x8003E5B4;
 const THROW_ATTEMPTS: [(u32, i64); 2] = [(0x299, 0x5), (0x29A, 0xA)]; // Tekken 2 slots of the 1+3 / 2+4 throw attempts -> Tekken 3 command
 // Tekken 2 property ops -> Tekken 3 (docs/reference/tekken3/move-properties.md §4): 3 effect at a bone, 1 effect at own bone,
-// 0 (arg 4) the impact: the throw's damage is dealt there
+// 5 the dust at a bone (Tekken 3's 0x0A, kind 3: P.Jack's flight's jets at his feet, 14 / 17, its only use), 0 (arg 4) the
+// impact: the throw's damage is dealt there
 fn prop_op(op: u8) -> Option<i64> {
     match op {
         3 => Some(8),
         1 => Some(6),
+        5 => Some(0x0A),
         _ => None,
     }
 }
@@ -864,13 +866,14 @@ pub fn build(
         };
         let m = int(&out["aliases"][alias]["move"]) as usize;
         let sounds = voice_entries(ctx, t2, r, 0)?;
+        let properties = t3_properties(t2, r, 0)?;
         let mv = obj(&mut out["moves"][m])?;
         mv.insert("anim".into(), json!(clip));
         mv.insert("frames".into(), json!(motion_frames(t2, r)?));
         mv.insert("sounds".into(), json!(sounds));
-        for k in ["properties", "property_list"] {
-            mv.shift_remove(k);
-        }
+        mv.shift_remove("property_list");
+        // (its own timed properties: P.Jack's flight's dust)
+        mv.insert("properties".into(), json!(properties));
     }
     donor_moves_off(ctx, donor, &mut out, &mut cancels, neutral_move, throw_victims, &t2_lists)?;
     for (i, c) in cancels.iter_mut().enumerate() {
