@@ -51,6 +51,7 @@ pub const EXE: u32 = 0x8000F800; // RAM address - file offset
 const ALIAS_BASE: usize = 0x1000; // aliases of the transplanted moves (Tekken 3's table has 4023)
 const VICTIM_ALIASES: usize = 0x1400; // + a throw victim's throw_victims entry: its alias, no other set's
 const NEUTRAL: i64 = 3; // Tekken 3's neutral alias
+const BACKDASH: usize = 30; // Tekken 3's backdash alias (32 too, from farther off)
 const WIN_POSES: [usize; 4] = [0xD67, 0xD68, 0xD69, 0xD6A]; // Tekken 3's win pose aliases
 
 /// Tekken 2 hit mask -> Tekken 3 (level name, level, mask): 0x20 hits standing, 0x10 crouching; the low nibble is the
@@ -874,6 +875,14 @@ pub fn build(
         mv.shift_remove("property_list");
         // (its own timed properties: P.Jack's flight's dust)
         mv.insert("properties".into(), json!(properties));
+    }
+    // the Tekken 2 backdash is the fighter's backdash, Tekken 3's alias: what the system reads by it (Tekken Ball's
+    // back-step push, 0x800B068C) sees it
+    if let Some(&b) = backdashes.first() {
+        out["aliases"][BACKDASH] = out["aliases"][alias_of[&b] as usize].clone();
+        for c in cancels.iter_mut().filter(|c| c["kind"] == "backdash" && c["dest"] == json!(alias_of[&b])) {
+            c["dest"] = json!(BACKDASH);
+        }
     }
     donor_moves_off(ctx, donor, &mut out, &mut cancels, neutral_move, throw_victims, &t2_lists)?;
     for (i, c) in cancels.iter_mut().enumerate() {
