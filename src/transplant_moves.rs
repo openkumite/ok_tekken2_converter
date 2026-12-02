@@ -52,9 +52,12 @@ const NEUTRAL: i64 = 3; // Tekken 3's neutral alias
 const WIN_POSES: [usize; 4] = [0xD67, 0xD68, 0xD69, 0xD6A]; // Tekken 3's win pose aliases
 
 /// Tekken 2 hit mask -> Tekken 3 (level name, level, mask): 0x20 hits standing, 0x10 crouching; the low nibble is the
-/// guard that blocks it (1 crouching, 2 standing). Hits standing only = high (ducked), blocked crouching = low, else
-/// mid.
+/// guard that blocks it (1 crouching, 2 standing). No guard = unblockable (P.Jack's Giant Foot Stomp 0x130, Gigaton
+/// Punch 0x30), hits standing only = high (ducked), blocked crouching = low, else mid.
 fn hit_level(mask: u16) -> (&'static str, i64, i64) {
+    if mask & 0x30 != 0 && mask & 0xF == 0 {
+        return ("unblockable", 6, 0x607);
+    }
     if mask & 0x30 == 0x20 {
         return ("high", 4, 0x412);
     }
@@ -65,11 +68,13 @@ fn hit_level(mask: u16) -> (&'static str, i64, i64) {
 }
 const DIRS: [&str; 9] = ["d/b", "d", "d/f", "b", "n", "f", "u/b", "u", "u/f"];
 // Tekken 2 conditions (handlers 0x8004E230; a1 the fighter, a2 the opponent) -> Tekken 3's: 0x19 back turned
-// (+0x28 > 0x4000) = 0x24; 0x2D (+0xBA == 0, the usual of a pair with 0x2E) = always. The others are left out
-// (0x1E opponent attacking close, 0x27 / 0x2A opponent flag 0x40, 0x2E, 0x33, 0x35: no Tekken 3 match yet).
+// (+0x28 > 0x4000) = 0x24; 0x2D / 0x35 (+0xBA / +0xBC == 0: timers a move's +0x12 bits 0x20 / 0x40 start,
+// 0x8006A900, counted down each frame at 0x800651F8; the usual of the pairs with 0x2E / 0x36) = always: the shared
+// list's b / n / f+3+4 (P.Jack's Giant Foot Stomp, Jun's 3+4) are 0x35's. The others are left out (0x1E opponent
+// attacking close, 0x27 / 0x2A opponent flag 0x40, 0x2E, 0x33, 0x36: no Tekken 3 match yet).
 fn cond3(c: u8) -> Option<i64> {
     match c {
-        0 | 0x2D => Some(0),
+        0 | 0x2D | 0x35 => Some(0),
         0x19 => Some(0x24),
         _ => None,
     }
