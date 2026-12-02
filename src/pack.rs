@@ -44,7 +44,8 @@ pub const FORMAT: i64 = 1;
 /// 13: the stages' light for the fighters in stages.json (0x800709A4), Hong Kong's light 3 pulsing red and green.
 /// 14: the 3+4 of the shared list (cond 0x35: P.Jack's Giant Foot Stomp, Jun's 3+4); no guard is unblockable.
 /// 15: the win poses' timed properties, op 5 the dust at a bone (P.Jack's flight).
-pub const INSTALL: i64 = 15;
+/// 16: the Tekken 2 backdash under Tekken 3's backdash alias (30): Tekken Ball's back-step push.
+pub const INSTALL: i64 = 16;
 /// What a pack's manifest names it.
 pub const KIND: &str = "t2";
 /// The disc's files a pack keeps (the pack's name, the disc's).

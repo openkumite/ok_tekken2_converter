@@ -211,7 +211,8 @@ Tekken 2's select face (record 19).
   - Movement: f / b / the dashes into a move that is not an attack track as Tekken 3's walks (transition 0x18). The
     dashes (where a kept f,f leads) take the donor dash's entries into the run (Tekken 2's own run, dash entry cond
     0x08, is left out), so a run goes into the Ultimate Tackle; a backdash leaves out the donor's walk back (held back
-    goes on with it, as in Tekken 3).
+    goes on with it, as in Tekken 3). The Tekken 2 backdash takes Tekken 3's backdash alias (30), so what
+    reads it by its alias (Tekken Ball's back-step push, 0x800B068C) sees it.
   - Heavy hits (21 or more): the character spark and light (effects.json `characters`, under the fighter's model
     record), as Tekken 3's fighters show them: the fighter's own frames (block +4, one a frame; their picture
     `pictures/effects/t2_spark_NNN.png`), their CLUT tinted as 0x80087518 does by the character's row of 0x80056A8C
