@@ -217,7 +217,7 @@ Tekken 2's select face (record 19).
     game has them. Not followed: the row's +4 flag's other recolouring (Angel's; only with 0x800D2CEC set).
   - Conditions (handlers 0x8004E230; a1 the fighter, a2 the opponent): 0x19 back turned (+0x28 > 0x4000) →
     Tekken 3's 0x24; 0x1E opponent attacking close; 0x27 / 0x2A opponent flag 0x40; 0x2C grabbed (+0x8B);
-    0x2D / 0x2E +0xBA == 0 / != 0; 0x33 +0x1DC == 0; 0x35 +0xBC == 0. Taken: 0x19 and 0x2D.
+    0x2D / 0x2E +0xBA == 0 / != 0; 0x33 +0x1DC == 0; 0x35 +0xBC == 0. Taken: 0x19, 0x2D and 0x35 (+0xBA, +0xBC: timers, 0 but just after a move with +0x12 bit 0x20 / 0x40; the 3+4 of the shared list is 0x35's).
   - Hit reactions: each attack takes the reaction of the donor's closest attack with the same outcome. The
     outcome is the front standing victim of its Tekken 2 reaction (slot 7): lying (posture & 7 = 4) = knocked
     down or launched, else a hit. Level and limb decide among those, then a hit's damage, a knockdown's height: the

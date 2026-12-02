@@ -42,7 +42,8 @@ pub const FORMAT: i64 = 1;
 /// the full crouch's: d+2 is its crouching 2). 11: the heavy hits' character spark and light, the fighter's own (block
 /// +4's frames, the Jacks' their donor's). 12: the floors lit per vertex as the game lights them (`floor_shading`).
 /// 13: the stages' light for the fighters in stages.json (0x800709A4), Hong Kong's light 3 pulsing red and green.
-pub const INSTALL: i64 = 13;
+/// 14: the 3+4 of the shared list (cond 0x35: P.Jack's Giant Foot Stomp, Jun's 3+4); no guard is unblockable.
+pub const INSTALL: i64 = 14;
 /// What a pack's manifest names it.
 pub const KIND: &str = "t2";
 /// The disc's files a pack keeps (the pack's name, the disc's).
