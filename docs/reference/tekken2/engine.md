@@ -142,6 +142,8 @@ description is relocated by 0x80082074 and kept at 0x800D2E18 (sections at 0x800
   - Shade != 0: colour = 128 + T[min(1023, (sz - 10000) * 6710 >> 16)] * shade / 128, with T at 0x80056564.
   - Modes 1 and 2 (0x8008364C): 2000-unit tiles. Mode 1: min(254, 2^27 / d1² + 2^27 / d2²), d to each fighter.
     Mode 2: min(192, 0x7A120000 / d²), d to the fighters' midpoint.
+  - Mode 0's product rounds toward 0 (0x800832D4). OpenKumite colours the floor's vertices so each frame (scene
+    extras `floor_shading`, as ok_tekken3_converter's).
   - Extra != 0 (Lei's stage 5 alone): CLUT animations, set up by 0x800822C4 and run each frame by 0x800824A4 from
     3 entries of 0xBC at 0x800A2FF8 {RECT a, RECT b, s16 blend, first, last, turn, from, to}. CLUTs (32, 492) and
     (48, 492) turn colours 10..13 a place down each time q (+= 0x6AA a frame) passes a multiple of 0x4000; CLUT
