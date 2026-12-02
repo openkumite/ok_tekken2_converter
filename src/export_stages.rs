@@ -28,6 +28,8 @@
 //! and 1 px = 1/597 high at unit radius, its bottom `below` px under the horizon. The flat fills drawn behind it
 //! (sky colour above s5 + sky_y, a gradient to sky2 over sky_h; ground colour below s5 + ground_y, a gradient g1 to
 //! g2 at gy over gh) are bands of the same drum.
+//! Effect 2 (Devil's stage alone) draws a window over them showing the frame before (0x80085020): a primitive of the
+//! sky with the material `previous_frame`. The fills' colours are linear, as glTF's vertex colours are.
 
 use crate::export_characters::{self as t2, Disc, Vram, f32s, load_json, off, page_texels, title, write_json};
 use crate::mips::{Cpu, no_hook};
@@ -327,6 +329,11 @@ fn clut_channels(
     Ok(out)
 }
 
+/// A colour as the screen shows it (sRGB, 0..1) in linear light.
+fn linear(c: f64) -> f64 {
+    if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+}
+
 fn floor_div(a: i64, b: i64) -> i64 {
     a.div_euclid(b) - if b < 0 && a.rem_euclid(b) != 0 { 1 } else { 0 }
 }
@@ -438,14 +445,38 @@ pub fn convert(
                     let white = if port { [0.5 / wf, (hf - 1.5) / hf] } else { [(wf - 0.5) / wf, (hf - 0.5) / hf] };
                     pos.push(ring(a, yv(py)));
                     uvs.push(white);
+                    // (the game's colour is what the screen shows: glTF's vertex colours are linear)
                     let c = c.get(..3).context("a fill colour is short")?;
-                    cols.push([c[0], c[1], c[2], 1.0]);
+                    cols.push([linear(c[0]), linear(c[1]), linear(c[2]), 1.0]);
                 }
             }
             idx.extend([b, b + 1, b + 2, b + 2, b + 1, b + 3]);
         }
         fill_ranges.push((start, idx.len()));
     }
+    // effect 2's window (Devil's stage; 0x80085020, its strips set up by 0x80084ED4): 192 px wide from 109 to 31 px
+    // above s5, its left edge 96 px left of the screen's centre at each 1024 px of the turn (the game takes the yaw's
+    // x mod 1024), 13 strips each showing 32 columns of the frame before, x 48 to 464 and y 48 to 219 of 512 x 240
+    // (the other frame buffer), squeezed: the arena with the window in it again. Its texture coordinates are on that
+    // frame (u across 512 px, v down 240 lines).
+    let window = (bgi("effect") == 2).then(|| {
+        let start = idx.len();
+        for c in 0..6 {
+            for k in 0..13 {
+                let b = pos.len() as u32;
+                for (x, u) in [(192 * k / 13, 48 + 32 * k), (192 * (k + 1) / 13, 48 + 32 * k + 31)] {
+                    let a = (96 + 1024 * c - x) as f64 / px_rad();
+                    for (py, v) in [(-109, 48), (-31, 219)] {
+                        pos.push(ring(a, yv(py)));
+                        uvs.push([f64::from(u) / 512.0, f64::from(v) / 240.0]);
+                        cols.push([1.0; 4]);
+                    }
+                }
+                idx.extend([b, b + 1, b + 2, b + 2, b + 1, b + 3]);
+            }
+        }
+        (start, idx.len())
+    });
     let mut g = Glb::new();
     let pos32: Vec<[f32; 3]> = pos.iter().map(f32s).collect();
     let attrs = json!({
@@ -484,6 +515,10 @@ pub fn convert(
     materials.push(json!({"name": "fill", "doubleSided": true,
                           "pbrMetallicRoughness": {"baseColorTexture": {"index": 0}, "metallicFactor": 0, "roughnessFactor": 1}}));
     let fill_mat = materials.len() - 1;
+    // (the window's picture is the frame before: the engine's, a material of that name)
+    materials.push(json!({"name": "previous_frame", "doubleSided": true,
+                          "pbrMetallicRoughness": {"baseColorTexture": {"index": 0}, "metallicFactor": 0, "roughnessFactor": 1}}));
+    let window_mat = materials.len() - 1;
     g.j.insert("materials".into(), json!(materials));
     let width = strip.as_ref().map_or(0, |s| s.0.w);
     let tris = idx.len() / 3;
@@ -496,6 +531,12 @@ pub fn convert(
         if strip.is_some() {
             prims.push(
                 json!({"attributes": attrs, "indices": g.acc_u32(&idx[n_floor..n_pano], Some(34963)), "material": 1}),
+            );
+        }
+        // (the window over the panorama: the game adds it to the same entry of its ordering table first)
+        if let Some((a, b)) = window {
+            prims.push(
+                json!({"attributes": attrs, "indices": g.acc_u32(&idx[a..b], Some(34963)), "material": window_mat}),
             );
         }
         let floor = g.acc_u32(&idx[..n_floor], Some(34963));
