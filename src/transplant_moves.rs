@@ -387,17 +387,26 @@ fn keep_entry(t2: &T2Set, ent: &Ent) -> bool {
     true
 }
 
-/// Tekken 2 moves reachable from `start` through kept entries, in breadth-first order.
+/// Tekken 2 moves reachable from `start` through kept entries, and an attack's END and next (+0xC: what it ends in,
+/// Lei's turn round after his 3,3), breadth-first.
 fn reachable(t2: &T2Set, start: Mv) -> Result<Vec<Mv>> {
     let (mut seen, mut q) = (vec![start], std::collections::VecDeque::from([start]));
     while let Some(r) = q.pop_front() {
+        // (an attack's: a walk's or a dash's go on as the donor's movement does; a lying one is Tekken 3's down,
+        // `lying_alias`)
+        let f = t2.fields(r)?;
+        let attack = f.active.0 != 0;
+        let mut to = if attack { vec![(f.next as i64, false)] } else { vec![] };
         for ent in t2.entries(r)? {
-            if ent.0 == 0xFFFF || !keep_entry(t2, &ent) {
-                continue;
+            if (ent.0 == 0xFFFF && attack) || (ent.0 != 0xFFFF && keep_entry(t2, &ent)) {
+                to.push((ent.4 as i64, ent.0 != 0xFFFF));
             }
-            let t = if ent.4 < 0x703 { t2.slot(ent.4 as i64)? } else { None };
-            if let Some(t) = t
+        }
+        // (slots 1 and 3 are the stance, Tekken 3's neutral)
+        for (k, command) in to.into_iter().filter(|(k, _)| (0..0x703).contains(k) && !matches!(k, 1 | 3)) {
+            if let Some(t) = t2.slot(k)?
                 && !seen.contains(&t)
+                && (command || lying_alias(t2, k)?.is_none())
             {
                 seen.push(t);
                 q.push_back(t);
@@ -405,6 +414,14 @@ fn reachable(t2: &T2Set, start: Mv) -> Result<Vec<Mv>> {
         }
     }
     Ok(seen)
+}
+
+/// A lying slot's Tekken 3 down alias (posture 0x40; 0x80 face down): what a move that ends on the floor goes on to
+/// (King's missed Frankensteiner), as Tekken 3's own moves do.
+fn lying_alias(t2: &T2Set, slot: i64) -> Result<Option<i64>> {
+    let Some(r) = t2.slot(slot)? else { return Ok(None) };
+    let p = t2.fields(r)?.posture;
+    Ok((p & 0x40 != 0).then_some(if p & 0x80 != 0 { 167 } else { 153 }))
 }
 
 /// (stance move, transplanted moves): the attacks and the system moves they pass through.
@@ -619,7 +636,11 @@ pub fn build(
         if r == Some(stance) {
             return Ok(Some(NEUTRAL));
         }
-        Ok(r.and_then(|r| alias_of.get(&r).copied()))
+        match r.and_then(|r| alias_of.get(&r).copied()) {
+            Some(a) => Ok(Some(a)),
+            None if r.is_some() => lying_alias(t2, slot),
+            None => Ok(None),
+        }
     };
 
     // The move's Tekken 2 entries as Tekken 3 entries (kept ones whose destination exists), END last. In the
