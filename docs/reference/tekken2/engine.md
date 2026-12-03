@@ -176,7 +176,9 @@ Tekken 2's select face (record 19).
   identical; Tekken 3 motions play on these fighters by joint name, and theirs on Tekken 3's.
 - **Moves:**
   - The donor's set supplies the system: Jin for Kazuya, Julia for Jun. Its motions are copied into the glb.
-  - On top come every Tekken 2 move reachable from the stance through the command lists. Calls into the EXE's
+  - On top come every Tekken 2 move reachable from the stance through the command lists, and the moves they go on
+    to at their END or next (+0xC): Lei's turn round after his 3,3 and 3,4. A move
+    that goes on to a lying one (posture 0x40; 0x80 face down) goes to Tekken 3's down (alias 153, 167). Calls into the EXE's
     shared lists (0xFFF3 → 0x80047488) are expanded. Common moves come from 0x80042864, their motions at
     0x800D660C, decoded by the game's own routine.
   - Each move takes its motion, damage (+0xE & 0xFFF), active frames (+0x23 / +0x24), next move (+0xC), the
