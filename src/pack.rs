@@ -51,7 +51,8 @@ pub const FORMAT: i64 = 1;
 /// 19: a move goes on to its next and END moves (Lei's turn after 3,3 and 3,4), a lying one to Tekken 3's down.
 /// 20: the motion inputs, chained throws, each throw's own escape and the hit / blocked / missed / lying / counter
 /// conditions; the strike paths of a move's own four slots (weapons, the tail); Devil's and Angel's beam attacks.
-pub const INSTALL: i64 = 20;
+/// 21: Nina's and Anna's reversals.
+pub const INSTALL: i64 = 21;
 /// What a pack's manifest names it.
 pub const KIND: &str = "t2";
 /// The disc's files a pack keeps (the pack's name, the disc's).
