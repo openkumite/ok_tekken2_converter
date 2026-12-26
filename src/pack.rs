@@ -52,7 +52,8 @@ pub const FORMAT: i64 = 1;
 /// 20: the motion inputs, chained throws, each throw's own escape and the hit / blocked / missed / lying / counter
 /// conditions; the strike paths of a move's own four slots (weapons, the tail); Devil's and Angel's beam attacks.
 /// 21: Nina's and Anna's reversals. 22: the throws' and their victims' common motions (P.Jack's).
-pub const INSTALL: i64 = 22;
+/// 23: the moves' timers and the conditions on them.
+pub const INSTALL: i64 = 23;
 /// What a pack's manifest names it.
 pub const KIND: &str = "t2";
 /// The disc's files a pack keeps (the pack's name, the disc's).
