@@ -4,25 +4,24 @@
 //! reaction: they come from a Tekken 3 donor's set, its motions copied onto the Tekken 2 skeleton by joint name) and
 //! gets its own Tekken 2 attacks: every move reachable from the Tekken 2 stance through the command lists (own
 //! entries, the EXE's shared lists 0x80047488 called with 0xFFF3), with its motion, damage, active frames, hit level,
-//! string links, END frames and recovery, and a strike path baked from the striking bone.
+//! string links, END frames and recovery, and a strike path baked from its striking slots.
 //!
 //! Tekken 2 data (docs/reference/tekken2/engine.md §3):
 //!   move (0x2C): +0 motion, +4 u16 posture (base in bits 0-2, 0x08 guard), +6 u16 hit mask (low nibble 2 = blocked
 //!   standing, 1 = blocked crouching; 0x20 hits standing, 0x10 hits crouching), +8 command list, +0xC s16 next slot,
 //!   +0xE u16 damage (low 12 bits), +0x14 u8 frame count (0 = the motion's), +0x23 / +0x24 first / last active frame,
-//!   +0x25 the striking bone. Common moves (slot | 0x40000000): EXE 0x80042864, their motions at 0x800D660C and
+//!   +0x25..+0x28 the striking slots. Common moves (slot | 0x40000000): EXE 0x80042864, their motions at 0x800D660C and
 //!   their command lists at absolute EXE addresses.
 //!   command entry (12 bytes, as Tekken 3's): cmd, req, cond, param, dest slot, transition, window, take-over.
 //!   cmd: buttons in bits 0-3, 0x10 = press, directions in bits 5-13 (as Tekken 3); 0xFFFF END, 0xFFFE dash,
-//!   0xFFFD backdash, 0xFFF3 call / 0xFFF2 return; req: 1..0x18 only character req-1, 0x19..0x30 not character
+//!   0xFFFD backdash, 0xFFF3 call / 0xFFF2 return, 0xFFB3..0xFFF1 motion inputs; req: 1..0x18 only character req-1, 0x19..0x30 not character
 //!   req-0x19, 0x31.. opponent is character req-0x31.
 //!
-//! Not taken from Tekken 2 yet: entries with a condition (cond != 0; Tekken 2 numbers them differently), jumps and
-//! jump attacks, throws (the donor's are kept), timed properties and sounds (the closest donor attack's are used,
-//! with its hit reaction).
+//! Not taken from Tekken 2 yet: entries with a condition Tekken 3 has no match for (`cond3`), the reversals, plain
+//! jumps, timed properties and the hit reactions (the closest donor attack's are used).
 
 use crate::export_characters::{BLOCK0, Decoder, Disc, off};
-use crate::transplant::{T2_TO_T3, t3_parent};
+use crate::transplant::T2_TO_T3;
 use anyhow::{Context, Result, anyhow, bail};
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -70,20 +69,97 @@ fn hit_level(mask: u16) -> (&'static str, i64, i64) {
     ("mid", 2, 0x217)
 }
 const DIRS: [&str; 9] = ["d/b", "d", "d/f", "b", "n", "f", "u/b", "u", "u/f"];
-// Tekken 2 conditions (handlers 0x8004E230; a1 the fighter, a2 the opponent) -> Tekken 3's: 0x19 back turned
-// (+0x28 > 0x4000) = 0x24; 0x2D / 0x35 (+0xBA / +0xBC == 0: timers a move's +0x12 bits 0x20 / 0x40 start,
+// Tekken 2 conditions (handlers 0x8004E230; a1 the fighter, a2 the opponent) -> Tekken 3's: 0x07 / 0x08 the distance
+// at most / at least the parameter = 0x18 / 0x19; 0x0B my attack landed (+0x8B, the mask not the victim's guard's) =
+// 0x1A, 0x0C it was blocked (the victim's +0x89) = 0x1B, 0x0D it missed (+0x90, set on its last active frame) = 0x1C;
+// 0x19 back turned (+0x28 > 0x4000) = 0x24; 0x27..0x29 the opponent lying (+0x4A bit 0x40), not lying, lying within
+// the parameter = 0x35..0x37; 0x2B a counter hit (the victim's +0x95) = 0x39; 0x2D / 0x35 (+0xBA / +0xBC == 0: timers a move's +0x12 bits 0x20 / 0x40 start,
 // 0x8006A900, counted down each frame at 0x800651F8; the usual of the pairs with 0x2E / 0x36) = always: the shared
-// list's b / n / f+3+4 (P.Jack's Giant Foot Stomp, Jun's 3+4) are 0x35's. The others are left out (0x1E opponent
-// attacking close, 0x27 / 0x2A opponent flag 0x40, 0x2E, 0x33, 0x36: no Tekken 3 match yet).
+// list's b / n / f+3+4 (P.Jack's Giant Foot Stomp, Jun's 3+4) are 0x35's. 0x16, 0x1B and 0x34 are never
+// true. The others are left out: 0x1E (ducking a high on its way: the donor's movement has it, 0x30), 0x2A (the
+// opponent lying and my back turned), 0x2E / 0x36 (those timers running), 0x33 (no health left: the donor's).
 fn cond3(c: u8) -> Option<i64> {
     match c {
         0 | 0x2D | 0x35 => Some(0),
+        0x07 => Some(0x18),
+        0x08 => Some(0x19),
+        0x0B => Some(0x1A),
+        0x0C => Some(0x1B),
+        0x0D => Some(0x1C),
         0x19 => Some(0x24),
+        0x27 => Some(0x35),
+        0x28 => Some(0x36),
+        0x29 => Some(0x37),
+        0x2B => Some(0x39),
         _ => None,
     }
 }
 fn arm_bone(b: u8) -> bool {
-    (3..11).contains(&b) // Tekken 2 bones of the arms (clavicle .. hand)
+    (3..11).contains(&b) || b == 0x12 // Tekken 2 bones of the arms (clavicle .. hand), a hand's weapon
+}
+
+/// Tekken 2's motion inputs (cmd 0xFFB3..=0xFFF1, the jump table 0x8003DF74): each case loads its sequence's address
+/// and calls the matcher 0x80065F60 (Tekken 3's 0x8002CA84): {u16 window, u16 steps (direction | buttons << 8 | any of
+/// them << 12) .. 0}.
+const MOTIONS: std::ops::RangeInclusive<u16> = 0xFFB3..=0xFFF1;
+const MOTION_CASES: u32 = 0x8003DF74;
+
+/// A motion input's window and steps.
+fn motion_input(exe: &[u8], cmd: u16) -> Result<(u16, Vec<u16>)> {
+    let word = |a: u32| u32at(exe, i64::from(a) - i64::from(EXE));
+    let case = word(MOTION_CASES + 4 * u32::from(cmd - MOTIONS.start()))?;
+    // lui a1, hi; [the call]; addiu a1, a1, lo
+    let (mut hi, mut at) = (None, None);
+    for k in 0..8 {
+        let op = word(case + 4 * k)?;
+        match (op >> 16, hi) {
+            (0x3C05, _) => hi = Some(op << 16),
+            (0x24A5, Some(h)) => {
+                at = Some(h.wrapping_add_signed(i32::from(op as u16 as i16)));
+                break;
+            }
+            _ => {}
+        }
+    }
+    let at = i64::from(at.with_context(|| format!("motion input {cmd:04x} names no sequence"))?) - i64::from(EXE);
+    let mut steps = Vec::new();
+    for k in 1..32 {
+        match u16at(exe, at + 2 * k)? {
+            0 => return Ok((u16at(exe, at)?, steps)),
+            step => steps.push(step),
+        }
+    }
+    bail!("motion input {cmd:04x} has no end")
+}
+
+/// A step as text: f+1+2, 3+4 (neutral), d/f, (1|2) any of them.
+fn step_name(w: u16) -> String {
+    let b: Vec<String> = (0..4).filter(|b| w >> (8 + b) & 1 != 0).map(|b| (b + 1).to_string()).collect();
+    let b = if w & 0x1000 != 0 && b.len() > 1 { format!("({})", b.join("|")) } else { b.join("+") };
+    let d = DIRS.get((w as usize & 0xF).wrapping_sub(1)).copied().unwrap_or("*");
+    match (d, b.is_empty()) {
+        (d, true) => d.into(),
+        ("n", _) => b,
+        (d, _) => format!("{d}+{b}"),
+    }
+}
+
+/// Every motion input as shared.json's sequences have them, by Tekken 2's own commands (Tekken 3's are 0xC00E..0xC827).
+pub fn sequences(exe: &[u8]) -> Result<Vec<Value>> {
+    let step = |w: u16| {
+        let buttons: Vec<u16> = (0..4).filter(|b| w >> (8 + b) & 1 != 0).map(|b| b + 1).collect();
+        json!({"raw": w, "dir": w & 0xF, "dir_name": DIRS.get((w as usize & 0xF).wrapping_sub(1)).unwrap_or(&"*"),
+               "buttons": buttons, "any_of": w & 0x1000 != 0})
+    };
+    MOTIONS
+        .map(|cmd| {
+            let (window, steps) = motion_input(exe, cmd)?;
+            let names: Vec<String> = steps.iter().map(|&w| step_name(w)).collect();
+            Ok(json!({"cmd": cmd, "cmd_hex": format!("0x{cmd:04X}"), "table": "Tekken 2 0x8003DF74", "window": window,
+                      "input": names.join(","),
+                      "steps": steps.into_iter().map(step).collect::<Vec<_>>()}))
+        })
+        .collect()
 }
 
 fn input_name(cmd: u16) -> String {
@@ -92,6 +168,7 @@ fn input_name(cmd: u16) -> String {
             0xFFFF => "END".into(),
             0xFFFE => "dash".into(),
             0xFFFD => "backdash".into(),
+            _ if MOTIONS.contains(&cmd) => format!("motion {cmd:04x}"),
             _ => format!("special {cmd:04x}"),
         };
     }
@@ -368,14 +445,18 @@ fn dirs_of(cmd: u16) -> Vec<u16> {
     (5..14).filter(|k| cmd >> k & 1 != 0).map(|k| k - 4).collect()
 }
 
-/// Tekken 2 entries the transplant follows: no condition, this character's, no jumps, no throws / intros.
+/// Tekken 2 entries the transplant follows: a condition Tekken 3 has (`cond3`), this character's, no jumps, no throws / intros.
 fn keep_entry(t2: &T2Set, ent: &Ent) -> bool {
     let (cmd, req, cond) = (ent.0, ent.1, ent.2);
     if cond3(cond).is_none() || !t2.gate(req) {
         return false;
     }
     if cmd & 0xC000 != 0 {
-        return matches!(cmd, 0xFFFD..=0xFFFF);
+        return matches!(cmd, 0xFFFD..=0xFFFF) || MOTIONS.contains(&cmd);
+    }
+    // (its run, from farther off: the donor's)
+    if cond == 8 && cmd & 0xF == 0 {
+        return false;
     }
     let ds = dirs_of(cmd);
     if !ds.is_empty() && ds.iter().all(|d| (7..=9).contains(d)) && cmd & 0xF == 0 {
@@ -532,7 +613,7 @@ fn donor_templates(ctx: &Ctx, donor: &Value, world: &mut World) -> Result<Vec<Te
             // (a clip past its end stays on its last frame: 120 frames hold every victim move)
             let peak = match outcome_t3(ctx, donor, m)? {
                 Some(clip) => Some((0..120).try_fold(i64::MIN, |p, f| {
-                    world(&clip, f, "root").map(|r| p.max((r[1] * 1000.0).round() as i64))
+                    world(&clip, f, "root", [0.0; 3]).map(|r| p.max((r[1] * 1000.0).round() as i64))
                 })?),
                 None => None,
             };
@@ -570,24 +651,72 @@ fn pick_template(templates: &[Template], level: &str, arm: bool, damage: i64, pe
     bail!("the donor has no attacks to take a template from")
 }
 
-/// world(clip, frame, joint) -> glTF position of a joint.
-pub type World<'w> = dyn FnMut(&str, i64, &str) -> Result<[f64; 3]> + 'w;
+/// world(clip, frame, joint, a point in the joint's frame) -> its glTF position.
+pub type World<'w> = dyn FnMut(&str, i64, &str, [f64; 3]) -> Result<[f64; 3]> + 'w;
 
-/// Strike segments per active frame in Tekken 3's attack space (frame f is pose f - 1; (-x, -y, z) x 1000): the
-/// sweep from the end's previous place, and the limb (elbow / knee to wrist / ankle).
-fn strike_path(world: &mut World, clip: &str, bone_end: &str, bone_mid: &str, a0: u8, a1: u8) -> Result<Vec<Value>> {
-    let mut p = |f: i64, b: &str| -> Result<Value> {
-        let p = world(clip, f, b)?;
-        Ok(json!([
-            (-p[0] * 1000.0).round_ties_even() as i64,
-            (-p[1] * 1000.0).round_ties_even() as i64,
-            (p[2] * 1000.0).round_ties_even() as i64
-        ]))
+const BEAM_POINT: u8 = 0x14; // the strike slot of Devil's and Angel's beam (0x8007570C sets its segment)
+
+/// A strike slot's joint and the point in its frame (metres): the bones, then what 0x8006FDEC sets past them: 0x12
+/// Yoshimitsu's sword (100, -720, 0) in hand B or Kunimitsu's knife (100, 400, 0) in hand A, 0x13 Roger's tail's end
+/// (0x80081FB0: its third link's, 300 long).
+fn strike_slot(ch: i64, slot: u8) -> Option<(&'static str, [f64; 3])> {
+    match (slot, ch) {
+        (0x12, 16) => Some(("hand_A", [0.1, -0.4, 0.0])),
+        (0x12, _) => Some(("hand_B", [0.1, 0.72, 0.0])),
+        (0x13, _) => Some(("chain0_2", [0.3, 0.0, 0.0])),
+        _ => T2_TO_T3.get(slot as usize).map(|&b| (b, [0.0; 3])),
+    }
+}
+
+/// Strike segments per active frame in Tekken 3's attack space (frame f is pose f - 1; (-x, -y, z) x 1000) of the
+/// move's bytes +0x25..+0x28 `[end0, start0, end1, start1]`, as Tekken 3's descriptors have them (0x8006FCB4 and
+/// 0x8006FDEC): a start of 0 is the end's place a frame ago, an end1 of 0 leaves one segment, all 0 none (0x8006A8CC).
+fn strike_path(world: &mut World, clip: &str, ch: i64, b: [u8; 4], (a0, a1): (u8, u8)) -> Result<Vec<Value>> {
+    let mut p = |f: i64, slot: u8| -> Result<[i64; 3]> {
+        let (joint, at) = strike_slot(ch, slot).with_context(|| format!("no strike slot {slot:#x}"))?;
+        let p = world(clip, f.max(0), joint, at)?;
+        Ok([-p[0], -p[1], p[2]].map(|v| (v * 1000.0).round_ties_even() as i64))
     };
     let mut frames = Vec::new();
     for f in a0 as i64..=a1 as i64 {
-        let (end, prev, mid) = (p(f - 1, bone_end)?, p((f - 2).max(0), bone_end)?, p(f - 1, bone_mid)?);
-        frames.push(json!({"frame": f, "segments": [[prev, end], [mid, end]]}));
+        let mut segments = Vec::new();
+        for (k, &[end, start]) in b.as_chunks::<2>().0.iter().enumerate() {
+            if end == 0 && (k == 1 || b[2] == 0) {
+                continue;
+            }
+            segments.push([if start == 0 { p(f - 2, end)? } else { p(f - 1, start)? }, p(f - 1, end)?]);
+        }
+        frames.push(json!({"frame": f, "segments": segments}));
+    }
+    Ok(frames)
+}
+
+/// The beam's kind of a move (0x8007570C: +0x12 bit 0x10 and a striking slot 0x14, by the slot the move is in): 1
+/// slot 0x59C's, 2 0x59D's (Devil's air and ground beams), 3 0x19B's (the win poses').
+fn beam_kind(t2: &T2Set, r: Mv) -> Result<Option<i64>> {
+    let b = t2.raw(r);
+    if b.get(0x12).is_none_or(|f| f & 0x10 == 0) || b.get(0x25..0x29).is_none_or(|s| !s.contains(&BEAM_POINT)) {
+        return Ok(None);
+    }
+    for (k, slot) in [0x59C, 0x59D, 0x19B].into_iter().enumerate() {
+        if t2.slot(slot)? == Some(r) {
+            return Ok(Some(k as i64 + 1));
+        }
+    }
+    Ok(None)
+}
+
+/// The beam attacks' segments (0x80075F68, 0x80076278, 0x80075AAC): from the head 120 back and 130 up (kind 2: 100
+/// before it and 160 up), growing 200 a frame along the facing (102, and 110 down), its end kept on the floor.
+fn beam_path(world: &mut World, clip: &str, head: u8, kind: i64, (a0, a1): (u8, u8)) -> Result<Vec<Value>> {
+    let bone = T2_TO_T3.get(head as usize).copied().unwrap_or("head");
+    let (back, high, along, down) = if kind == 1 { (120, 130, 200, 0) } else { (-100, 160, 102, 110) };
+    let mut frames = Vec::new();
+    for f in a0 as i64..=a1 as i64 {
+        let p = world(clip, f - 1, bone, [0.0; 3])?;
+        let [x, y, z] = [-p[0], -p[1], p[2]].map(|v| (v * 1000.0).round_ties_even() as i64);
+        let (y, z, k) = (y - high, z - back, f - a0 as i64);
+        frames.push(json!({"frame": f, "segments": [[[x, y, z], [x, (y + down * k).min(0), z + along * k]]]}));
     }
     Ok(frames)
 }
@@ -658,7 +787,9 @@ pub fn build(
             if !keep_entry(t2, &ent) {
                 continue;
             }
-            if stance_list && !(cmd & 0xF != 0 || cmd == 0xFFFE || cmd == 0xFFFD || cmd == 0x410) {
+            if stance_list
+                && !(cmd & 0xF != 0 || MOTIONS.contains(&cmd) || cmd == 0xFFFE || cmd == 0xFFFD || cmd == 0x410)
+            {
                 continue;
             }
             let Some(a) = dest_alias(dest as i64)? else {
@@ -671,6 +802,7 @@ pub fn build(
             let (kind, c3) = match cmd {
                 0xFFFE => ("dash", 0xC001),
                 0xFFFD => ("backdash", 0xC002),
+                _ if MOTIONS.contains(&cmd) => ("sequence", cmd as i64),
                 _ => ("command", cmd as i64),
             };
             // walks and dashes track the opponent as Tekken 3's do (0x18, mode 8: they turn to face him)
@@ -730,13 +862,14 @@ pub fn build(
                     mv[k] = x.clone();
                 }
             }
-            let bone = T2_TO_T3.get(f.bone as usize).copied().unwrap_or("hand_B");
-            let mid = t3_parent(bone).with_context(|| format!("{bone} strikes but has no parent"))?;
-            let ta = t.get("attack").filter(|a| a.as_object().is_some_and(|o| !o.is_empty()));
             let clip = clip.clone().context("an attack without its clip")?;
-            mv["attack"] = json!({"header_bytes": ta.and_then(|a| a.get("header_bytes")).cloned().unwrap_or(json!([])),
-                                  "bones": ta.and_then(|a| a.get("bones")).cloned().unwrap_or(Value::Null),
-                                  "frames": strike_path(world_of, &clip, bone, mid, a0, a1)?});
+            let b: [u8; 4] = t2.raw(r).get(0x25..0x29).context("a short move")?.try_into()?;
+            let frames = match beam_kind(t2, r)? {
+                Some(kind) => beam_path(world_of, &clip, b[0], kind, f.active)?,
+                None => strike_path(world_of, &clip, t2.ch, b, f.active)?,
+            };
+            mv["attack"] = json!({"header_bytes": b, "frames": frames,
+                                  "bones": {"end0": b[0], "start0": b[1], "end1": b[2], "start1": b[3]}});
             mv["template"] = t["index"].clone();
         }
         // the sounds: the Tekken 2 move's own swing, hit and voices instead of the donor's
@@ -789,10 +922,11 @@ pub fn build(
     }
     let end = end.context("the donor's stance list has no END")?;
     let kept: Vec<Value> = kept.into_iter().cloned().collect();
-    // throws come first, as in Tekken 2's list (else 1+3 would match the 1 entries)
+    // the motion inputs come first, as in Tekken 2's lists, then the throws (else 1+3 would match the 1 entries)
+    let is_motion = |x: &Value| x["kind"] == "sequence";
     let is_throw = |x: &&Value| x["kind"] == "command" && matches!(int(&x["cmd"]) & 0xF, 0x5 | 0xA);
-    // the walks the stance takes from Tekken 2 (f, the dashes) are stood in like the stance: the donor's throws
-    // first, then their Tekken 2 entries without the plain back / down ones, then the donor's movement (walking
+    // the walks the stance takes from Tekken 2 (f, the dashes) are stood in like the stance: motions, the donor's throws
+    // first, then their other Tekken 2 entries without the plain back / down ones, then the donor's movement (walking
     // back guards, up sidesteps or jumps, down crouches: Tekken 2's walk lists have none of it)
     let (mut walks, mut backdashes) = (Vec::new(), Vec::new());
     for (cmd, _, _, _, dest, ..) in t2.entries(stance)? {
@@ -853,9 +987,10 @@ pub fn build(
         let (own, end) = lst.split_at(lst.len() - 1);
         // (a backdash goes on with back held, as Tekken 3's: the donor's walk back is left out of it)
         let back = backdashes.contains(&r).then_some("b");
+        cancels.extend(own.iter().filter(|e| is_motion(e)).cloned());
         cancels.extend(kept.iter().filter(|x| is_throw(x)).map(|x| (*x).clone()));
         cancels.extend(run.iter().cloned());
-        cancels.extend(own.iter().filter(|e| !back_down(e)).cloned());
+        cancels.extend(own.iter().filter(|e| !is_motion(e) && !back_down(e)).cloned());
         cancels.extend(
             kept.iter()
                 .filter(|x| {
@@ -870,6 +1005,8 @@ pub fn build(
     add_throws(ctx, t2, donor, &mut out, &mut cancels, own_motions, throw_victims, &moves)?;
     // the stance: the Tekken 2 commands first, then the donor's list
     out["moves"][neutral_move]["cancel_start"] = json!(cancels.len());
+    let (motions, t2_first): (Vec<Value>, Vec<Value>) = t2_first.into_iter().partition(is_motion);
+    cancels.extend(motions);
     cancels.extend(kept.iter().filter(|x| is_throw(x)).map(|x| (*x).clone()));
     cancels.extend(t2_first);
     cancels.extend(kept.iter().filter(|x| !is_throw(x)).map(|x| (*x).clone()));
@@ -906,6 +1043,7 @@ pub fn build(
         }
     }
     donor_moves_off(ctx, donor, &mut out, &mut cancels, neutral_move, throw_victims, &t2_lists)?;
+    motions_on_the_way(ctx, &mut out, &mut cancels)?;
     for (i, c) in cancels.iter_mut().enumerate() {
         obj(c)?.insert("index".into(), json!(i));
     }
@@ -913,21 +1051,25 @@ pub fn build(
     Ok((out, moves))
 }
 
-/// The win poses that fire the beam from the head (0x8007570C: slot 0x19B's move, Devil's and Angel's, when it has
-/// +0x12 bit 0x10 and a striking bone 0x14 at +0x25..+0x28): [move of `set`, first and last active frame] each.
-pub fn beam(t2: &T2Set, set: &Value) -> Result<Vec<Value>> {
-    let Some(first) = t2.slot(0x19B)?.filter(|&r| {
-        let b = t2.raw(r);
-        b.get(0x12).is_some_and(|f| f & 0x10 != 0) && b.get(0x25..0x29).is_some_and(|s| s.contains(&0x14))
-    }) else {
-        return Ok(vec![]);
-    };
-    let (a0, a1) = t2.fields(first)?.active;
+/// The moves that fire the beam from the head (0x8007570C, [`beam_kind`]: Devil's and Angel's two attacks and win
+/// poses): [move of `set`, first and last active frame, kind] each. `moves`: the transplanted ones, as [`build`]
+/// returned them.
+pub fn beam(t2: &T2Set, set: &Value, moves: &[Mv]) -> Result<Vec<Value>> {
     let mut out = Vec::new();
-    for (k, alias) in WIN_POSES.into_iter().enumerate() {
+    let mut add = |alias: usize, r: Mv| -> Result<()> {
         let a = &set["aliases"][alias];
-        if t2.slot(0x19B + k as i64)? == Some(first) && a["bank"] == "own" {
-            out.push(json!([a["move"], a0, a1]));
+        if let Some(kind) = beam_kind(t2, r)?.filter(|_| a["bank"] == "own") {
+            let (a0, a1) = t2.fields(r)?.active;
+            out.push(json!([a["move"], a0, a1, kind]));
+        }
+        Ok(())
+    };
+    for (i, &r) in moves.iter().enumerate() {
+        add(ALIAS_BASE + i, r)?;
+    }
+    for (k, alias) in WIN_POSES.into_iter().enumerate() {
+        if let Some(r) = t2.slot(0x19B + k as i64)? {
+            add(alias, r)?;
         }
     }
     Ok(out)
@@ -1141,6 +1283,85 @@ fn donor_moves_off(
     Ok(())
 }
 
+/// The stance's motion inputs in the movement the donor stands in for (the walk back, ducking, the crouch while it goes
+/// down): Tekken 2 has them first in its own (slots 0x19F..0x1AF), so that d, d/f, f+1 comes out of the crouch it
+/// passes. A common move, every fighter's, becomes a copy of the set's own. The full crouch and the jumps have none.
+fn motions_on_the_way(ctx: &Ctx, out: &mut Value, cancels: &mut Vec<Value>) -> Result<()> {
+    // (the list from `start` on, the shared ones inlined)
+    let list_of = |list: &[Value], start: usize| -> Vec<Value> {
+        let mut lst = Vec::new();
+        for e in list.iter().skip(start) {
+            if e["kind"] == "call" {
+                let s = ctx.shared_cancels.iter().skip(int(&e["dest"]) as usize);
+                lst.extend(s.take_while(|s| s["kind"] != "return" && s["kind"] != "end").cloned());
+                continue;
+            }
+            lst.push(e.clone());
+            if e["kind"] == "end" {
+                break;
+            }
+        }
+        lst
+    };
+    let stance = int(&out["aliases"][NEUTRAL as usize]["move"]) as usize;
+    let stance_list = list_of(cancels, int(&out["moves"][stance]["cancel_start"]) as usize);
+    let motions: Vec<Value> = stance_list.iter().filter(|e| e["kind"] == "sequence").cloned().collect();
+    let motions: Vec<Value> = motions.into_iter().filter(|e| MOTIONS.contains(&(int(&e["cmd"]) as u16))).collect();
+    if motions.is_empty() {
+        return Ok(());
+    }
+    const UP: i64 = 0x3800;
+    let steps = |list: &[Value]| -> Vec<i64> {
+        let held = |e: &&Value| {
+            let c = int(&e["cmd"]);
+            e["kind"] == "command"
+                && c & 0xF == 0
+                && c & 0x3FE0 != 0
+                && c & UP == 0
+                && [0, 0x30].contains(&int(&e["cond"]))
+        };
+        list.iter().filter(held).map(|e| int(&e["dest"])).collect()
+    };
+    let (mut open, mut seen) = (steps(&stance_list), BTreeSet::from([NEUTRAL]));
+    while let Some(a) = open.pop() {
+        if !seen.insert(a) {
+            continue;
+        }
+        let r = out["aliases"].get(a as usize).cloned().unwrap_or(Value::Null);
+        let Some(m) = r["move"].as_u64().map(|m| m as usize) else { continue };
+        let (mv, entries) = match r["bank"].as_str() {
+            Some("own") => (out["moves"][m].clone(), cancels.as_slice()),
+            Some("common") => (ctx.common_t3[m].clone(), ctx.common_cancels.as_slice()),
+            _ => continue,
+        };
+        let Some(start) = mv["cancel_start"].as_u64().filter(|_| matches!(int(&mv["posture"]["base"]), 1 | 2)) else {
+            continue;
+        };
+        if int(&mv["active"][0]) != 0 {
+            continue;
+        }
+        let lst = list_of(entries, start as usize);
+        open.extend(steps(&lst));
+        if lst.iter().any(|e| motions.iter().any(|x| x["cmd"] == e["cmd"])) {
+            continue; // (Tekken 2's own walks)
+        }
+        let to = if r["bank"] == "own" {
+            m
+        } else {
+            let n = arr(&out["moves"]).len();
+            let mut copy = mv;
+            copy["index"] = json!(n);
+            list(&mut out["moves"])?.push(copy);
+            out["aliases"][a as usize] = json!({"bank": "own", "move": n});
+            n
+        };
+        out["moves"][to]["cancel_start"] = json!(cancels.len());
+        cancels.extend(motions.iter().cloned());
+        cancels.extend(lst);
+    }
+    Ok(())
+}
+
 /// A command's directions (bits 5..13; none: any).
 fn dirs(cmd: i64) -> Vec<i64> {
     let d: Vec<i64> = (5..14).filter(|k| cmd >> k & 1 != 0).collect();
@@ -1268,7 +1489,8 @@ fn add_move(out: &mut Value, mut mv: Value) -> Result<usize> {
 /// thrower's), linked with transition 0x21. The donor's 1+3 / 2+4 attempts (motion, active frames, distance) are
 /// re-pointed at the slot 0x299 / 0x29A throws (Tekken 3's front cond 2 at Tekken 2's 0x02, its back and sides 3..5
 /// at 0x03; a cond Tekken 2 lacks keeps the donor's throw); a command throw's attempt (a transplanted move with a
-/// cond 0x2C entry: Nina's 1+2, King's d/b+1+2...) grabs as the donor's attempt does and links to its own throws.
+/// cond 0x2C entry: Nina's 1+2, King's d/b+1+2...) grabs as the donor's attempt does and links to its own throws. A
+/// throw goes on to its next parts (Nina's and King's chains: `throw_move`).
 #[allow(clippy::too_many_arguments)]
 fn add_throws(
     ctx: &mut Ctx,
@@ -1295,7 +1517,7 @@ fn add_throws(
     let Some(donor_victim) = donor_victim else {
         return Ok(());
     };
-    let mut made: HashMap<Mv, i64> = HashMap::new();
+    let mut thrower = Throws { t2, own_motions, donor_victim, escape: escape_entry(donor), made: HashMap::new() };
     let donor_entries: Vec<(i64, Value)> =
         iter_donor_entries(ctx, donor)?.iter().map(|c| (int(&c["cmd"]) & 0xF, c["dest"].clone())).collect();
     // the connect move's throws in its list's order: (the held directions' cmd, Tekken 2 cond, the thrower's alias)
@@ -1304,17 +1526,10 @@ fn add_throws(
         for e in t2.entries(connect)? {
             if e.0 != 0xFFFF
                 && (e.2 == 2 || e.2 == 3)
+                && t2.gate(e.1)
                 && let Some(r) = t2.slot(e.4 as i64)?
             {
-                let ta = match made.get(&r) {
-                    Some(&ta) => ta,
-                    None => {
-                        let ta = throw_move(ctx, t2, out, cancels, own_motions, throw_victims, donor_victim, r)?;
-                        made.insert(r, ta);
-                        ta
-                    }
-                };
-                links.push((e.0, e.2, ta));
+                links.push((e.0, e.2, thrower.throw_move(ctx, out, cancels, throw_victims, r)?));
             }
         }
         Ok(links)
@@ -1419,57 +1634,125 @@ fn connect_of(t2: &T2Set, attempt: Mv) -> Result<Option<Mv>> {
     Ok(None)
 }
 
-#[allow(clippy::too_many_arguments)]
-fn throw_move(
-    ctx: &mut Ctx,
-    t2: &T2Set,
-    out: &mut Value,
-    cancels: &mut Vec<Value>,
-    own_motions: &[usize],
-    throw_victims: &mut Vec<Value>,
-    donor_victim: &Value,
-    r: Mv,
-) -> Result<i64> {
-    let f = t2.fields(r)?;
-    let clip = clip_name(t2, r, own_motions)?;
-    let vslot = t2.reaction_entry(f.reaction)?[17];
-    let v = t2.slot(vslot as i64)?.context("a throw without its victim's move")?;
-    // the victim's move: the thrower's Tekken 2 motion for it, lying at the end (face up / down)
-    let vf = t2.fields(v)?;
-    let mut vmv = donor_victim.clone();
-    let n_moves = arr(&out["moves"]).len();
-    let o = obj(&mut vmv)?;
-    o.insert("anim".into(), json!(clip_name(t2, v, own_motions)?));
-    o.insert("frames".into(), json!(motion_frames(t2, v)?));
-    o.insert("next".into(), json!({"alias": down(vf.next), "hi": 0}));
-    o.insert("properties".into(), json!(t3_properties(t2, v, 0)?));
-    o.insert("motion_tag".into(), json!(n_moves));
-    o.insert("source".into(), vf.source(v));
-    // (its alias apart from every other set's: a victim plays its own set's alias of that number first, 0x8002D75C)
-    let va = VICTIM_ALIASES + throw_victims.len();
-    let aliases = list(&mut out["aliases"])?;
-    if aliases.len() <= va {
-        aliases.resize(va + 1, json!({"bank": "none", "move": null}));
+/// What makes a fighter's Tekken 2 throws.
+struct Throws<'a> {
+    t2: &'a T2Set<'a>,
+    own_motions: &'a [usize],
+    /// a victim's move of the donor to start from
+    donor_victim: &'a Value,
+    /// a donor victim's entry breaking free
+    escape: Option<Value>,
+    /// the throwers' moves made: their aliases
+    made: HashMap<Mv, i64>,
+}
+
+/// The first entry of the donor's victims that breaks free (conds 0x3A..0x3C: 1, 2, 1+2).
+fn escape_entry(donor: &Value) -> Option<Value> {
+    arr(&donor["cancels"]).iter().find(|e| (0x3A..=0x3C).contains(&int(&e["cond"]))).cloned()
+}
+
+/// A throw's escape: the thrower's entries of conds 0x2F..0x32 (the victim's +0x9C..0x9F: 1+3, 2+4, 1+2, 3+4 pressed)
+/// -> Tekken 3's cond of its button (its 1+3 throws are broken with 1, the 2+4 ones with 2).
+fn escape_cond(cond: u8) -> Option<i64> {
+    match cond {
+        0x2F => Some(0x3A),
+        0x30 => Some(0x3B),
+        0x31 | 0x32 => Some(0x3C),
+        _ => None,
     }
-    let vi = add_move(out, vmv)?;
-    out["aliases"][va] = json!({"bank": "own", "move": vi});
-    throw_victims.push(json!(va));
-    // the thrower's move
-    let n_moves = arr(&out["moves"]).len();
-    let props = t3_properties(t2, r, f.damage as i64)?;
-    let sounds = voice_entries(ctx, t2, r, f.damage as i64)?;
-    let tmv = json!({"anim": clip, "frames": motion_frames(t2, r)?, "motion_tag": n_moves,
-                     "posture": {"raw": 0x842, "base": 2}, "attack_mask": {"raw": 0x800, "mask": 0x800, "level": 8, "level_name": "throw_link"},
-                     "next": {"alias": NEUTRAL, "hi": 0}, "damage": 0, "damage_type": 0, "air_drift": 0, "active": [0, 0],
-                     "hitstop": 0, "reaction": {"index": throw_victims.len() - 1, "table": "throw_victims"}, "close_range": 0,
-                     "flags24": {"raw": 0x30000000, "camera_script": 0}, "bytes_18": {},
-                     "properties": props, "sounds": sounds, "source": f.source(r)});
-    let i = add_move(out, tmv)?;
-    let ta = new_alias(out)?;
-    out["aliases"][ta] = json!({"bank": "own", "move": i});
-    out["moves"][i]["cancel_start"] = json!(cancels.len());
-    cancels.push(end_entry(NEUTRAL, 0, 0, 0, 6));
-    Ok(ta as i64)
+}
+
+impl Throws<'_> {
+    /// Where a throw's move goes on by itself (its END's slot): lying, or the stance.
+    fn ends(&self, r: Mv) -> Result<i64> {
+        let end = self.t2.entries(r)?.into_iter().find(|e| e.0 == 0xFFFF).map(|e| e.4 as i64);
+        Ok(end.map(|k| lying_alias(self.t2, k)).transpose()?.flatten().unwrap_or(NEUTRAL))
+    }
+
+    /// The thrower's move `r` with its victim's (what the thrower's list breaks it with is the victim's to press), and
+    /// the parts its list goes on to on an input, each a throw again: -> its alias.
+    fn throw_move(
+        &mut self,
+        ctx: &mut Ctx,
+        out: &mut Value,
+        cancels: &mut Vec<Value>,
+        throw_victims: &mut Vec<Value>,
+        r: Mv,
+    ) -> Result<i64> {
+        if let Some(&a) = self.made.get(&r) {
+            return Ok(a);
+        }
+        let (t2, own_motions) = (self.t2, self.own_motions);
+        let f = t2.fields(r)?;
+        let list: Vec<Ent> = t2.entries(r)?.into_iter().filter(|e| t2.gate(e.1)).collect();
+        let clip = clip_name(t2, r, own_motions)?;
+        let vslot = t2.reaction_entry(f.reaction)?[17];
+        let v = t2.slot(vslot as i64)?.context("a throw without its victim's move")?;
+        // the victim's move: the thrower's Tekken 2 motion for it, lying at the end (face up / down)
+        let vf = t2.fields(v)?;
+        let mut vmv = self.donor_victim.clone();
+        let n_moves = arr(&out["moves"]).len();
+        let o = obj(&mut vmv)?;
+        o.insert("anim".into(), json!(clip_name(t2, v, own_motions)?));
+        o.insert("frames".into(), json!(motion_frames(t2, v)?));
+        o.insert("next".into(), json!({"alias": down(vf.next), "hi": 0}));
+        o.insert("properties".into(), json!(t3_properties(t2, v, 0)?));
+        o.insert("motion_tag".into(), json!(n_moves));
+        o.insert("source".into(), vf.source(v));
+        o.insert("cancel_start".into(), json!(cancels.len()));
+        for e in &list {
+            if let (Some(cond), Some(mut c)) = (escape_cond(e.2), self.escape.clone()) {
+                (c["cond"], c["win_start"], c["win_end"]) = (json!(cond), json!(e.6), json!(e.7));
+                cancels.push(c);
+            }
+        }
+        cancels.push(end_entry(down(vf.next), 0, 0, 0, 6));
+        // (its alias apart from every other set's: a victim plays its own set's alias of that number first, 0x8002D75C)
+        let va = VICTIM_ALIASES + throw_victims.len();
+        let aliases = self::list(&mut out["aliases"])?;
+        if aliases.len() <= va {
+            aliases.resize(va + 1, json!({"bank": "none", "move": null}));
+        }
+        let vi = add_move(out, vmv)?;
+        out["aliases"][va] = json!({"bank": "own", "move": vi});
+        throw_victims.push(json!(va));
+        // the thrower's move
+        let n_moves = arr(&out["moves"]).len();
+        let props = t3_properties(t2, r, f.damage as i64)?;
+        let sounds = voice_entries(ctx, t2, r, f.damage as i64)?;
+        let ends = self.ends(r)?;
+        let tmv = json!({"anim": clip, "frames": motion_frames(t2, r)?, "motion_tag": n_moves,
+                         "posture": {"raw": 0x842, "base": 2}, "attack_mask": {"raw": 0x800, "mask": 0x800, "level": 8, "level_name": "throw_link"},
+                         "next": {"alias": ends, "hi": 0}, "damage": 0, "damage_type": 0, "air_drift": 0, "active": [0, 0],
+                         "hitstop": 0, "reaction": {"index": throw_victims.len() - 1, "table": "throw_victims"}, "close_range": 0,
+                         "flags24": {"raw": 0x30000000, "camera_script": 0}, "bytes_18": {},
+                         "properties": props, "sounds": sounds, "source": f.source(r)});
+        let i = add_move(out, tmv)?;
+        let ta = new_alias(out)?;
+        out["aliases"][ta] = json!({"bank": "own", "move": i});
+        self.made.insert(r, ta as i64);
+        // its next parts, then its list
+        let mut parts = Vec::new();
+        for &(cmd, _, cond, _, dest, _, ws, we, tk) in &list {
+            if cmd == 0xFFFF || cond != 0 || (cmd & 0xC000 != 0 && !MOTIONS.contains(&cmd)) {
+                continue;
+            }
+            let Some(to) = t2.slot(dest as i64)? else { continue };
+            // (a throw's part names its victim's move; what does not is no throw)
+            let victim = t2.reaction_entry(t2.fields(to)?.reaction)?[17] as i64;
+            if victim <= 0 || t2.slot(victim)?.is_none() {
+                continue;
+            }
+            let a = self.throw_move(ctx, out, cancels, throw_victims, to)?;
+            let kind = if MOTIONS.contains(&cmd) { "sequence" } else { "command" };
+            parts.push(json!({"cmd": cmd, "kind": kind, "input": input_name(cmd), "req": 0, "cond": 0, "param": 0,
+                              "dest": a, "win_start": ws, "win_end": we, "exec": tk, "transition": 0x21}));
+        }
+        out["moves"][i]["cancel_start"] = json!(cancels.len());
+        cancels.extend(parts);
+        cancels.push(end_entry(ends, 0, 0, 0, 6));
+        Ok(ta as i64)
+    }
 }
 
 fn iter_donor_entries<'v>(ctx: &'v Ctx, donor: &'v Value) -> Result<Vec<&'v Value>> {
