@@ -182,10 +182,19 @@ Tekken 2's select face (record 19).
     shared lists (0xFFF3 → 0x80047488) are expanded. Common moves come from 0x80042864, their motions at
     0x800D660C, decoded by the game's own routine.
   - Each move takes its motion, damage (+0xE & 0xFFF), active frames (+0x23 / +0x24), next move (+0xC), the
-    hit level from +6 and the strings and END windows. The strike path is baked from the striking bone (+0x25),
-    elbow / knee to wrist / ankle.
+    hit level from +6 and the strings and END windows. The strike path is baked from the four striking
+    slots (+0x25..+0x28: end0, start0, end1, start1, as the first bytes of Tekken 3's descriptors: 0x8006FCB4 before
+    the move, 0x8006FDEC after): a start of 0 is the end's place a frame ago; the second segment is there when end1
+    is not 0, none when all are 0 (0x8006A8CC: a dive's follow-through). Slots past the bones: 0x12 Yoshimitsu's sword
+    (hand B, (100, -720, 0)) or Kunimitsu's knife (hand A, (100, 400, 0)), 0x13 the end of Roger's tail (0x80081FB0),
+    0x14 the beam (below).
   - The reaction, sounds and flags come from the donor's closest attack (same level and limb).
-  - The stance list puts the donor's throws first, then the Tekken 2 commands, then the donor's movement and the
+  - Motion inputs (cmd 0xFFB3..0xFFF1, the jump table 0x8003DF74): each loads a sequence {u16 window, u16 steps:
+    direction | buttons << 8 | any of them << 12, 0} for the matcher 0x80065F60, the same algorithm as Tekken 3's
+    0x8002CA84. They become `sequence` entries of the same cmd, their sequences added to shared.json. As in Tekken 2,
+    they come first in the stance and in all movement a motion passes: the walks, the donor's walk back and its
+    crouch while it goes down (a common move becomes a copy of the set's own); not in the full crouch.
+  - The stance list puts the motion inputs and the donor's throws first, then the other Tekken 2 commands, then the donor's movement and the
     rest without the donor's attacks. The Tekken 2 walks the stance takes (f, the dashes) get the same: the donor's
     throws, their Tekken 2 entries without the plain back / down ones, then the donor's movement (walking back
     guards, up sidesteps or jumps, down crouches), so a fighter throws, guards and sidesteps out of a walk.
@@ -200,8 +209,10 @@ Tekken 2's select face (record 19).
     with a new `throw_victims` entry (reactions.json, after the original 397 and the entries of the costumes
     installed before it, in install order: the indices its move set was written with) under alias 0x1400 + that
     entry (no other set has it: a victim plays its own set's alias of the number first, 0x8002D75C), and the damage
-    comes at the impact property. Throw damage is move +0xE's low byte (the high bits are flags). Throws entered by
-    motion inputs (cmd 0xFFxx) are not taken yet, as no motion-input command is.
+    comes at the impact property. Throw damage is move +0xE's low byte (the high bits are flags). A
+    throw's next parts (King's, Nina's chains) are its list's entries: Tekken 3's chain links (transition 0x21), each
+    part a throw with its own victim. The victim's escape is its victim move's: cond 0x2F..0x32 (it presses 1+3, 2+4,
+    1+2, 3+4) → Tekken 3's 0x3A..0x3C (1, 2, 1+2; 3+4 too is 1+2).
   - Timed properties: move +0x1C indexes the +7 table at header +0x18, 4-byte {u16 frame, u8 arg, u8 op} up to a
     zero word. Op 3 = Tekken 3's op 8 (effect at a bone), op 1 = op 6, op 5 = op 0x0A (the dust at a bone; only
     P.Jack's flight win pose has it, at his feet 14 / 17 every 10 frames from 155), op 0 (arg 4) = the impact. Over
@@ -220,9 +231,13 @@ Tekken 2's select face (record 19).
     `pictures/effects/t2_spark_NNN.png`), their CLUT tinted as 0x80087518 does by the character's row of 0x80056A8C
     (20 bytes by +0x1A: r, g, b over 128; +5 the light's colour); the Jacks' are their donor's, as Tekken Tag's arcade
     game has them. Not followed: the row's +4 flag's other recolouring (Angel's; only with 0x800D2CEC set).
-  - Conditions (handlers 0x8004E230; a1 the fighter, a2 the opponent): 0x19 back turned (+0x28 > 0x4000) →
-    Tekken 3's 0x24; 0x1E opponent attacking close; 0x27 / 0x2A opponent flag 0x40; 0x2C grabbed (+0x8B);
-    0x2D / 0x2E +0xBA == 0 / != 0; 0x33 +0x1DC == 0; 0x35 +0xBC == 0. Taken: 0x19, 0x2D and 0x35 (+0xBA, +0xBC: timers, 0 but just after a move with +0x12 bit 0x20 / 0x40; the 3+4 of the shared list is 0x35's).
+  - Conditions (handlers 0x8004E230; a1 the fighter, a2 the opponent) → Tekken 3's: 0x07 / 0x08 distance at most / at
+    least the parameter → 0x18 / 0x19; 0x0B my attack hit → 0x1A, 0x0C was blocked → 0x1B, 0x0D missed (+0x90) → 0x1C;
+    0x19 back turned (+0x28 > 0x4000) → 0x24; 0x27 opponent lying (+0x4A bit 0x40) → 0x35, 0x28 not → 0x36, 0x29 lying
+    within the parameter → 0x37; 0x2B counter hit → 0x39; 0x2C grabbed (+0x8B): the throws; 0x2D and 0x35 (+0xBA, +0xBC
+    == 0: timers, 0 but just after a move with +0x12 bit 0x20 / 0x40) → always. Left out: 0x1E ducking a high (the
+    donor's movement has it), 0x2A lying and my back turned, 0x2E / 0x36 those timers running, 0x33 no health, the
+    reversals 0x37..0x3D (Nina's, Anna's counter throws). 0x16, 0x1B and 0x34 are never true.
   - Hit reactions: each attack takes the reaction of the donor's closest attack with the same outcome. The
     outcome is the front standing victim of its Tekken 2 reaction (slot 7): lying (posture & 7 = 4) = knocked
     down or launched, else a hit. Level and limb decide among those, then a hit's damage, a knockdown's height: the
@@ -283,14 +298,17 @@ Tekken 2's select face (record 19).
       - Mode 0's clip 0 follows the stance motion's frame in the stance (else holds its first frame).
   - Chains: their joints and baked tracks (see part 2).
 - **The beam** (0x8007570C, each fighter each frame): a move with +0x12 bit 0x10 and a striking bone 0x14 at
-  +0x25..+0x28 fires it in its active window when it is slot 0x59C's, 0x59D's or 0x19B's move (kinds 1, 2, 3). Only
-  Devil's and Angel's first and third win poses (0x19B, 0x19D: one move) have it, active 118-250; Tekken 2 has no beam
-  attack (no Inferno). Kind 3 (0x80076598): 140 behind and 100 over the head (bone +0x25), 200 a frame straight up for
+  +0x25..+0x28 fires it in its active window when it is slot 0x59C's, 0x59D's or 0x19B's move (kinds 1, 2, 3).
+  Kinds 1 and 2 are Devil's and Angel's attacks (their motions 0xFFBA and 0xFFB9: 40 and 50 damage, active 30-68 and
+  60-120): the line from the head 120 back and 130 up (2: 100 before it and 160 up), 200 a frame longer along the
+  facing (2: 102, and 110 down), its end kept on the floor (0x80075F68, 0x80076278, 0x80075AAC, which sets the
+  strike's segment too); kind 1's w is 100 t + 50. Their first and third win poses (0x19B, 0x19D: one move) are kind 3,
+  active 118-250. Kind 3 (0x80076598): 140 behind and 100 over the head (bone +0x25), 200 a frame straight up for
   9 frames, then its top turns 0x200 a frame about the facing (back at ±0x3000) and leans by rand() & 0x3FF along that
   way (as Tekken Tag's 0x378C48, which has 160 and 800). Drawn (0x80075D38 -> 0x800750A0) on the window's frames after
   the first: 4 added FT4 quads along it, w / 4 wide, w = 130 t + 70, colour (255, 255, 0) x t, t = its frames left of
   the window + 30 over those; the picture a 16 x 1 ramp (0x80074F50). In OpenKumite: effects.json `beam` of the
-  fighter (its cell, a cell more of its spark's picture, and the win poses' moves and window), drawn by the engine.
+  fighter (its cell, a cell more of its spark's picture, and its moves, windows and kinds), drawn by the engine.
   (A wider beam from farther off with +0x97, the model scaled by an option.)
 - **Select screens:** the Tekken 2 fighters have their own page. The character select's rows 2 / 3 hold 8 faces each
   (Tekken 2's select order). The VS grid's page 2 keeps the original's 7 x 3 layout (`grid_slot` [row, column]).

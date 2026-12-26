@@ -1029,8 +1029,8 @@ fn transplant_stage(disc: &Disc, assets: &dyn Vfs, port_id: i64, stage: &Stage) 
     write_json(assets, sp, &stages, pyjson::INDENT1)
 }
 
-/// world(clip, frame, joint) -> glTF position, from a glb's rest nodes and clips.
-fn posed(fs: &dyn Vfs, path: &str) -> Result<impl FnMut(&str, i64, &str) -> Result<[f64; 3]>> {
+/// world(clip, frame, joint, a point in the joint's frame) -> glTF position, from a glb's rest nodes and clips.
+fn posed(fs: &dyn Vfs, path: &str) -> Result<impl FnMut(&str, i64, &str, [f64; 3]) -> Result<[f64; 3]>> {
     let g = GlbIn::read(fs, path)?;
     let nodes: Vec<Value> = arr(&g.j["nodes"]).to_vec();
     let names: Vec<Option<String>> = nodes.iter().map(|n| n["name"].as_str().map(String::from)).collect();
@@ -1043,7 +1043,7 @@ fn posed(fs: &dyn Vfs, path: &str) -> Result<impl FnMut(&str, i64, &str) -> Resu
     let anims: HashMap<String, Value> =
         arr(&g.j["animations"]).iter().map(|a| (a["name"].as_str().unwrap_or("").to_string(), a.clone())).collect();
     let mut cache: HashMap<String, HashMap<(usize, String), Vec<Vec<f64>>>> = HashMap::new();
-    Ok(move |clip: &str, frame: i64, joint: &str| -> Result<[f64; 3]> {
+    Ok(move |clip: &str, frame: i64, joint: &str, at_joint: [f64; 3]| -> Result<[f64; 3]> {
         if !cache.contains_key(clip) {
             let a = anims.get(clip).with_context(|| format!("no clip {clip}"))?;
             let mut tr = HashMap::new();
@@ -1077,7 +1077,8 @@ fn posed(fs: &dyn Vfs, path: &str) -> Result<impl FnMut(&str, i64, &str) -> Resu
             });
             m = mm4(&m, &np::rt4(&qmat(&vec4(&q)), &vec3(&t)));
         }
-        Ok(np::trans_of(&m))
+        let [x, y, z] = at_joint;
+        Ok([0, 1, 2].map(|i| m[i][0] * x + m[i][1] * y + m[i][2] * z + m[i][3]))
     })
 }
 
@@ -1834,7 +1835,7 @@ fn transplant_fighter(
     let spark = if JACKS.contains(&t2id) {
         effects["characters"].get(donor_model.to_string()).cloned()
     } else {
-        own_spark(disc, assets, block, t2id, record, tm::beam(&t2set, &out)?)?
+        own_spark(disc, assets, block, t2id, record, tm::beam(&t2set, &out, &moves)?)?
     };
     if let Some(spark) = spark {
         obj(&mut effects["characters"])?.insert(record.to_string(), spark);
@@ -1849,7 +1850,7 @@ const SPARKS: u32 = 0x80056A8C;
 
 /// Block `block`'s own character spark (block +4's frames tinted by its character's row of [`SPARKS`]), one frame a
 /// frame, in a picture of its own (`pictures/effects/t2_spark_NNN.png`), and its hit light; None: the block has none.
-/// With `beam` (its win poses' [move, first and last active frame], [`tm::beam`]) a cell more: the beam's picture,
+/// With `beam` (its moves' [move, first and last active frame, kind], [`tm::beam`]) a cell more: the beam's picture,
 /// its 16 texels down the cell (the engine draws a cell's rows across the beam).
 fn own_spark(
     disc: &Disc,
@@ -1962,7 +1963,14 @@ const BOSSES: [&str; 2] = ["KAZUYA", "DEVIL"]; // Tekken 2's bosses, its arcade'
 /// ids are 0..=22, its models' records below 900): Tekken 3's arcade leaves the bosses out of stages 5-8 as its own,
 /// TAG ARCADE ends with them as a pair before Tekken 3's; Survival draws the others from its second pool on and the
 /// bosses in its last; they cast the shadow most of Tekken 3's fighters share.
-fn register(assets: &dyn Vfs) -> Result<()> {
+/// (and shared.json gets Tekken 2's motion inputs, `exe` its program)
+fn register(assets: &dyn Vfs, exe: &[u8]) -> Result<()> {
+    let sp = "gamedata/shared.json";
+    let mut shared = load_json(assets, sp)?;
+    let entries = list(&mut shared["sequences"]["entries"])?;
+    entries.retain(|e| int(&e["cmd"]) < 0xFF00);
+    entries.extend(tm::sequences(exe)?);
+    write_json(assets, sp, &shared, pyjson::COMPACT)?;
     let roster = load_json(assets, "gamedata/roster.json")?;
     let brought: Vec<&Value> = arr(&roster["characters"]).iter().filter(|c| c["source"] == "Tekken 2").collect();
     let ids: Vec<i64> = brought.iter().map(|c| int(&c["id"])).collect();
@@ -2049,7 +2057,7 @@ pub fn run_from(
                 }
             }
         }
-        register(assets)
+        register(assets, &disc.exe)
     })();
     // the scratch files go, and .tmp with them when nothing else is in it
     let cleaned = (|| {
