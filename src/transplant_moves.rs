@@ -72,14 +72,13 @@ const DIRS: [&str; 9] = ["d/b", "d", "d/f", "b", "n", "f", "u/b", "u", "u/f"];
 // at most / at least the parameter = 0x18 / 0x19; 0x0B my attack landed (+0x8B, the mask not the victim's guard's) =
 // 0x1A, 0x0C it was blocked (the victim's +0x89) = 0x1B, 0x0D it missed (+0x90, set on its last active frame) = 0x1C;
 // 0x19 back turned (+0x28 > 0x4000) = 0x24; 0x27..0x29 the opponent lying (+0x4A bit 0x40), not lying, lying within
-// the parameter = 0x35..0x37; 0x2B a counter hit (the victim's +0x95) = 0x39; 0x2D / 0x35 (+0xBA / +0xBC == 0: timers a move's +0x12 bits 0x20 / 0x40 start,
-// 0x8006A900, counted down each frame at 0x800651F8; the usual of the pairs with 0x2E / 0x36) = always: the shared
-// list's b / n / f+3+4 (P.Jack's Giant Foot Stomp, Jun's 3+4) are 0x35's. 0x16, 0x1B and 0x34 are never
-// true. The others are left out: 0x1E (ducking a high on its way: the donor's movement has it, 0x30), 0x2A (the
-// opponent lying and my back turned), 0x2E / 0x36 (those timers running), 0x33 (no health left: the donor's).
+// the parameter = 0x35..0x37; 0x2B a counter hit (the victim's +0x95) = 0x39; 0x2A (the opponent lying and my back turned) and 0x2D / 0x2E, 0x35 / 0x36 (the
+// timers +0xBA, +0xBC at 0 / running: `timers`) = the engine's own 0x10A and 0x10B..=0x10E. 0x16, 0x1B and 0x34 are
+// never true. The others are left out: 0x1E (ducking a high on its way: the donor's movement has it, 0x30), 0x33 (no
+// health left: the donor's).
 fn cond3(c: u8) -> Option<i64> {
     match c {
-        0 | 0x2D | 0x35 => Some(0),
+        0 => Some(0),
         0x07 => Some(0x18),
         0x08 => Some(0x19),
         0x0B => Some(0x1A),
@@ -90,8 +89,34 @@ fn cond3(c: u8) -> Option<i64> {
         0x28 => Some(0x36),
         0x29 => Some(0x37),
         0x2B => Some(0x39),
+        0x2A => Some(0x10A),
+        0x2D => Some(0x10B),
+        0x2E => Some(0x10C),
+        0x35 => Some(0x10D),
+        0x36 => Some(0x10E),
         _ => None,
     }
+}
+
+/// The timers a move starts (0x8006A900), in frames, counted down each frame (0x800651F8): its +0x12 bit 0x20 +0xBA
+/// (90: the shared kick 0x23F, another one when done again within it), bit 0x40 +0xBC, by character (Michelle 51; King,
+/// Armor King and Roger 71: how long the move goes on; the others' stays).
+fn timers(t2: &T2Set, r: Mv) -> Result<[i64; 2]> {
+    let flags = t2.raw(r).get(0x12).copied().context("a move is short")?;
+    Ok(if flags & 0x20 != 0 {
+        [90, 0]
+    } else if flags & 0x40 != 0 {
+        [
+            0,
+            match t2.ch {
+                7 => 51,
+                5 | 12 | 22 => 71,
+                _ => 0,
+            },
+        ]
+    } else {
+        [0, 0]
+    })
 }
 fn arm_bone(b: u8) -> bool {
     (3..11).contains(&b) || b == 0x12 // Tekken 2 bones of the arms (clavicle .. hand), a hand's weapon
@@ -868,7 +893,7 @@ pub fn build(
                             "next": {"alias": next, "hi": 0}, "damage": if a0 != 0 { f.damage } else { 0 },
                             "damage_type": 0, "air_drift": 0, "active": if a0 != 0 { [a0, a1] } else { [0, 0] }, "hitstop": 0,
                             "reaction": {"index": 0, "table": "reactions"}, "close_range": 0,
-                            "flags24": {"raw": 0x70000000, "camera_script": 0}, "bytes_18": {}, "source": f.source(r)});
+                            "flags24": {"raw": 0x70000000, "camera_script": 0}, "bytes_18": {}, "timers": timers(t2, r)?, "source": f.source(r)});
         let base = f.posture & 7;
         mv["posture"] = if f.air {
             json!({"raw": 0x4C02, "base": 2}) // airborne (a jump attack): lows pass under

@@ -234,9 +234,11 @@ Tekken 2's select face (record 19).
   - Conditions (handlers 0x8004E230; a1 the fighter, a2 the opponent) → Tekken 3's: 0x07 / 0x08 distance at most / at
     least the parameter → 0x18 / 0x19; 0x0B my attack hit → 0x1A, 0x0C was blocked → 0x1B, 0x0D missed (+0x90) → 0x1C;
     0x19 back turned (+0x28 > 0x4000) → 0x24; 0x27 opponent lying (+0x4A bit 0x40) → 0x35, 0x28 not → 0x36, 0x29 lying
-    within the parameter → 0x37; 0x2B counter hit → 0x39; 0x2C grabbed (+0x8B): the throws; 0x2D and 0x35 (+0xBA, +0xBC
-    == 0: timers, 0 but just after a move with +0x12 bit 0x20 / 0x40) → always. Left out: 0x1E ducking a high (the
-    donor's movement has it), 0x2A lying and my back turned, 0x2E / 0x36 those timers running, 0x33 no health. 0x16, 0x1B and 0x34 are never true.
+    within the parameter → 0x37; 0x2B counter hit → 0x39; 0x2C grabbed (+0x8B): the throws; 0x2A lying and my back
+    turned → the engine's 0x10A; 0x2D / 0x2E, 0x35 / 0x36 (+0xBA, +0xBC at 0 / running) → 0x10B..0x10E. Those timers: a
+    move with +0x12 bit 0x20 starts +0xBA at 90 (the shared kick 0x23F: done again within them it is 0x240), bit 0x40
+    +0xBC at 71 for King, Armor King and Roger and 51 for Michelle (0x8006A900; the move goes on until it is over), each
+    down by one a frame (0x800651F8). Left out: 0x1E ducking a high (the donor's movement has it), 0x33 no health. 0x16, 0x1B and 0x34 are never true.
   - Reversals (conditions 0x37..0x3D, tried when an attack touches, 0x8006851C; both facing within 60°): 0x37 any, 0x38
     high, 0x39 mid, 0x3A low, 0x3B high or mid (the parameter a striking slot, 0 any), 0x3C the attacker's slot, 0x3D its
     motion's family (0x8004E1F0): Tekken 3's 0x45..0x4B in another order. Only Nina and Anna use them (b+1+4, b+2+3:
