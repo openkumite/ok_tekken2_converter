@@ -1706,13 +1706,11 @@ fn transplant_fighter(
     let common = &disc.exe[off(tm::COMMON_MOTIONS).min(disc.exe.len())..];
     let mut dec = t2::Decoder::new(&disc.exe, common);
     let mut extra: Vec<Clip> = Vec::new();
-    for &r in std::iter::once(&stance).chain(&moves) {
-        if r.common {
-            let o = t2set.motion(r)? as usize;
-            let (rot, root) = t2::clip_tracks(&trig, &dec.decode(common, o)?);
-            let rots = rot.into_iter().enumerate().map(|(k, v)| (BONE_NAMES[k].to_string(), v)).collect();
-            extra.push((format!("t2c_{:03}", r.n), rots, root));
-        }
+    for r in tm::common_moves(&t2set)? {
+        let o = t2set.motion(r)? as usize;
+        let (rot, root) = t2::clip_tracks(&trig, &dec.decode(common, o)?);
+        let rots = rot.into_iter().enumerate().map(|(k, v)| (BONE_NAMES[k].to_string(), v)).collect();
+        extra.push((format!("t2c_{:03}", r.n), rots, root));
     }
     let glb = format!("characters/model_{record:03}.glb");
     let model_arc = t2::arc(disc.rec(t2::BLOCK0 + 8 * block + 2)?)?;

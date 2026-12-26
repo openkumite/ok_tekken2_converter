@@ -178,7 +178,7 @@ fn input_name(cmd: u16) -> String {
 }
 
 /// A Tekken 2 move: its own (the record's) or the EXE's common table, and its index.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub struct Mv {
     pub common: bool,
     pub n: u32,
@@ -509,6 +509,35 @@ pub fn graph(t2: &T2Set) -> Result<(Mv, Vec<Mv>)> {
     let stance = t2.slot(3)?.context("the Tekken 2 set has no stance")?;
     let moves = reachable(t2, stance)?.into_iter().filter(|r| *r != stance).collect();
     Ok((stance, moves))
+}
+
+/// The common moves whose motions a fighter's set plays: those of [`graph`], and of the throws its attempts, reversals
+/// and chains go on to ([`add_throws`]) with their victims'.
+pub fn common_moves(t2: &T2Set) -> Result<Vec<Mv>> {
+    let (stance, moves) = graph(t2)?;
+    let mut out: BTreeSet<Mv> = std::iter::once(stance).chain(moves.iter().copied()).collect();
+    let mut throws: Vec<Mv> = Vec::new();
+    let attempts = THROW_ATTEMPTS.iter().map(|&(slot, _)| t2.slot(slot as i64)).collect::<Result<Vec<_>>>()?;
+    for r in moves.into_iter().chain(attempts.into_iter().flatten()) {
+        for from in std::iter::once(r).chain(connect_of(t2, r)?) {
+            for e in t2.entries(from)?.into_iter().filter(|e| matches!(e.2, 2 | 3 | 0x3B) && t2.gate(e.1)) {
+                throws.extend(t2.slot(e.4 as i64)?);
+            }
+        }
+    }
+    let mut seen = BTreeSet::new();
+    while let Some(r) = throws.pop() {
+        if !seen.insert(r) {
+            continue;
+        }
+        let victim = t2.reaction_entry(t2.fields(r)?.reaction)?[17] as i64;
+        let Some(v) = (if victim > 0 { t2.slot(victim)? } else { None }) else { continue };
+        out.extend([r, v]);
+        for e in t2.entries(r)?.into_iter().filter(|e| e.0 != 0xFFFF && e.2 == 0 && t2.gate(e.1)) {
+            throws.extend(t2.slot(e.4 as i64)?);
+        }
+    }
+    Ok(out.into_iter().filter(|r| r.common).collect())
 }
 
 pub fn clip_name(t2: &T2Set, r: Mv, own_motions: &[usize]) -> Result<Option<String>> {
