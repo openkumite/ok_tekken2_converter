@@ -236,8 +236,12 @@ Tekken 2's select face (record 19).
     0x19 back turned (+0x28 > 0x4000) → 0x24; 0x27 opponent lying (+0x4A bit 0x40) → 0x35, 0x28 not → 0x36, 0x29 lying
     within the parameter → 0x37; 0x2B counter hit → 0x39; 0x2C grabbed (+0x8B): the throws; 0x2D and 0x35 (+0xBA, +0xBC
     == 0: timers, 0 but just after a move with +0x12 bit 0x20 / 0x40) → always. Left out: 0x1E ducking a high (the
-    donor's movement has it), 0x2A lying and my back turned, 0x2E / 0x36 those timers running, 0x33 no health, the
-    reversals 0x37..0x3D (Nina's, Anna's counter throws). 0x16, 0x1B and 0x34 are never true.
+    donor's movement has it), 0x2A lying and my back turned, 0x2E / 0x36 those timers running, 0x33 no health. 0x16, 0x1B and 0x34 are never true.
+  - Reversals (conditions 0x37..0x3D, tried when an attack touches, 0x8006851C; both facing within 60°): 0x37 any, 0x38
+    high, 0x39 mid, 0x3A low, 0x3B high or mid (the parameter a striking slot, 0 any), 0x3C the attacker's slot, 0x3D its
+    motion's family (0x8004E1F0): Tekken 3's 0x45..0x4B in another order. Only Nina and Anna use them (b+1+4, b+2+3:
+    slot 0x2A1 then 0x2A2, caught on its frames 1-10): 0x3B's four throws by limb are taken as 0x49; those 0x3C and
+    0x3D pick for some Tekken 2 attacks are not. The throw's damage is Tekken 3's (half the attack's + 25).
   - Hit reactions: each attack takes the reaction of the donor's closest attack with the same outcome. The
     outcome is the front standing victim of its Tekken 2 reaction (slot 7): lying (posture & 7 = 4) = knocked
     down or launched, else a hit. Level and limb decide among those, then a hit's damage, a knockdown's height: the

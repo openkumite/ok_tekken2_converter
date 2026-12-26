@@ -17,8 +17,7 @@
 //!   0xFFFD backdash, 0xFFF3 call / 0xFFF2 return, 0xFFB3..0xFFF1 motion inputs; req: 1..0x18 only character req-1, 0x19..0x30 not character
 //!   req-0x19, 0x31.. opponent is character req-0x31.
 //!
-//! Not taken from Tekken 2 yet: entries with a condition Tekken 3 has no match for (`cond3`), the reversals, plain
-//! jumps, timed properties and the hit reactions (the closest donor attack's are used).
+//! Not taken from Tekken 2 yet: entries with a condition Tekken 3 has no match for (`cond3`), plain jumps, timed properties and the hit reactions (the closest donor attack's are used).
 
 use crate::export_characters::{BLOCK0, Decoder, Disc, off};
 use crate::transplant::T2_TO_T3;
@@ -1619,6 +1618,32 @@ fn add_throws(
         for cond in 2..=5 {
             cancels.extend(entries(&links, &tc, cond));
         }
+        cancels.extend(own);
+    }
+    // the reversals (Nina's and Anna's b+1+4 / b+2+3): the entries that catch a high or mid attack by the limb it
+    // strikes with (cond 0x3B, a slot) are Tekken 3's 0x49, its counter throws linked as Tekken 3's (0x21)
+    // shortcut: the throws picked by the attack's motion or slot (0x3C, 0x3D) are left to the limb's: Tekken 2's own
+    // motions and slots, which a Tekken 3 opponent's attacks have not
+    for (i, &r) in moves.iter().enumerate() {
+        let mut catches = Vec::new();
+        for (cmd, req, cond, param, dest, _, ws, we, tk) in t2.entries(r)? {
+            if cond != 0x3B || !t2.gate(req) {
+                continue;
+            }
+            let Some(to) = t2.slot(dest as i64)? else { continue };
+            let a = thrower.throw_move(ctx, out, cancels, throw_victims, to)?;
+            catches.push(json!({"cmd": cmd, "kind": "command", "input": input_name(cmd), "req": 0, "cond": 0x49,
+                                "param": param, "dest": a, "win_start": ws, "win_end": we, "exec": tk, "transition": 0x21}));
+        }
+        if catches.is_empty() {
+            continue;
+        }
+        let m = int(&out["aliases"][ALIAS_BASE + i]["move"]) as usize;
+        let start = int(&out["moves"][m]["cancel_start"]) as usize;
+        let end = cancels.iter().skip(start).position(|c| c["kind"] == "end").context("a list without its END")?;
+        let own = cancels[start..=start + end].to_vec();
+        out["moves"][m]["cancel_start"] = json!(cancels.len());
+        cancels.extend(catches);
         cancels.extend(own);
     }
     Ok(())
