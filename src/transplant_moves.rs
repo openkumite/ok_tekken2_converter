@@ -1,8 +1,8 @@
 //! Tekken 2 move sets in OpenKumite's format (movesets/*.json, the schema of kumite_sim::data::Moveset).
 //!
-//! A transplanted fighter keeps Tekken 3's system (movement, sidesteps, guard, the throws' attempts, getting up: they
-//! come from a Tekken 3 donor's set, its motions copied onto the Tekken 2 skeleton by joint name) and gets its own
-//! Tekken 2 jumps, throws, hit reactions (`reactions`) and attacks: every move reachable from the Tekken 2 stance through the command lists (own
+//! A transplanted fighter keeps Tekken 3's system (movement, sidesteps, guard, jumps, throws, getting up, every hit
+//! reaction: they come from a Tekken 3 donor's set, its motions copied onto the Tekken 2 skeleton by joint name) and
+//! gets its own Tekken 2 attacks: every move reachable from the Tekken 2 stance through the command lists (own
 //! entries, the EXE's shared lists 0x80047488 called with 0xFFF3), with its motion, damage, active frames, hit level,
 //! string links, END frames and recovery, and a strike path baked from its striking slots.
 //!
@@ -17,7 +17,7 @@
 //!   0xFFFD backdash, 0xFFF3 call / 0xFFF2 return, 0xFFB3..0xFFF1 motion inputs; req: 1..0x18 only character req-1, 0x19..0x30 not character
 //!   req-0x19, 0x31.. opponent is character req-0x31.
 //!
-//! Not taken from Tekken 2 yet: entries with a condition Tekken 3 has no match for (`cond3`), jumps with the back turned.
+//! Not taken from Tekken 2 yet: entries with a condition Tekken 3 has no match for (`cond3`), plain jumps, timed properties and the hit reactions (the closest donor attack's are used).
 
 use crate::export_characters::{BLOCK0, Decoder, Disc, Trig, clip_tracks, off};
 use crate::transplant::T2_TO_T3;
@@ -30,10 +30,6 @@ pub const COMMON_MOTIONS: u32 = 0x800D660C;
 const SHARED: u32 = 0x80047488;
 const REACTIONS: u32 = 0x8003E5B4;
 pub mod reactions;
-
-/// Tekken 2's jumps from the stance (up, up-forward, up-back; let go of early they become the low ones 0x6D..=0x6F) and
-/// the aliases of Tekken 3's that they stand in for.
-const JUMPS: [(i64, &[usize]); 3] = [(0x1EF, &[0x7F, 0x80]), (0x1F1, &[0x81]), (0x1F3, &[0x83, 0x87])];
 
 const THROW_ATTEMPTS: [(u32, i64); 2] = [(0x299, 0x5), (0x29A, 0xA)]; // Tekken 2 slots of the 1+3 / 2+4 throw attempts -> Tekken 3 command
 // Tekken 2 property ops -> Tekken 3 (docs/reference/tekken3/move-properties.md §4): 3 effect at a bone, 1 effect at own bone,
@@ -500,7 +496,7 @@ fn dirs_of(cmd: u16) -> Vec<u16> {
     (5..14).filter(|k| cmd >> k & 1 != 0).map(|k| k - 4).collect()
 }
 
-/// Tekken 2 entries the transplant follows: a condition Tekken 3 has (`cond3`), this character's, no throws / intros.
+/// Tekken 2 entries the transplant follows: a condition Tekken 3 has (`cond3`), this character's, no jumps, no throws / intros.
 fn keep_entry(t2: &T2Set, ent: &Ent) -> bool {
     let (cmd, req, cond) = (ent.0, ent.1, ent.2);
     if cond3(cond).is_none() || !t2.gate(req) {
@@ -515,7 +511,7 @@ fn keep_entry(t2: &T2Set, ent: &Ent) -> bool {
     }
     let ds = dirs_of(cmd);
     if !ds.is_empty() && ds.iter().all(|d| (7..=9).contains(d)) && cmd & 0xF == 0 {
-        return cond == 0 && JUMPS.iter().any(|j| j.0 == ent.4 as i64); // (with the back turned: the donor's)
+        return false; // plain jumps: the donor's (jump attacks are Tekken 2's)
     }
     if matches!(cmd & 0xF, 0x5 | 0xA) {
         return false; // 1+3 / 2+4: throws (the donor's)
@@ -875,10 +871,6 @@ pub fn build(
         if slot == 1 || slot == 3 {
             return Ok(Some(NEUTRAL));
         }
-        // (a jump's landing with down held)
-        if slot == 0x57 {
-            return Ok(Some(CROUCH));
-        }
         let r = if slot < 0x703 { t2.slot(slot)? } else { None };
         if r == Some(stance) {
             return Ok(Some(NEUTRAL));
@@ -907,7 +899,6 @@ pub fn build(
             }
             if stance_list
                 && !(cmd & 0xF != 0 || MOTIONS.contains(&cmd) || cmd == 0xFFFE || cmd == 0xFFFD || cmd == 0x410)
-                && !JUMPS.iter().any(|j| j.0 == dest as i64)
             {
                 continue;
             }
@@ -961,16 +952,9 @@ pub fn build(
                             "damage_type": 0, "air_drift": 0, "active": if a0 != 0 { [a0, a1] } else { [0, 0] }, "hitstop": 0,
                             "reaction": {"index": 0, "table": "reactions"}, "close_range": 0,
                             "flags24": {"raw": 0x70000000, "camera_script": 0}, "bytes_18": {}, "timers": timers(t2, r)?, "source": f.source(r)});
-        // its time in the air and its way along there (+0x13..+0x17), as Tekken 3's
-        let air: [u8; 5] = t2.raw(r).get(0x13..0x18).context("a short move")?.try_into()?;
-        if air[0] != 0 {
-            mv["bytes_18"] = json!({"jump_start": air[0], "jump_end": air[1], "hold_frame": air[2]});
-            mv["air_drift"] = json!(i16::from_le_bytes([air[3], air[4]]));
-        }
         let base = f.posture & 7;
-        mv["posture"] = if air[0] != 0 && base == 0 {
-            // (jumping forward 0x100, back 0x200)
-            json!({"raw": 0x842 | i64::from(f.posture & 0x300) << 8, "base": 2})
+        mv["posture"] = if f.air {
+            json!({"raw": 0x4C02, "base": 2}) // airborne (a jump attack): lows pass under
         } else if f.posture & 0x08 != 0 {
             if base == 1 { json!({"raw": 0x3129, "base": 1}) } else { json!({"raw": 0x1052, "base": 2}) }
         } else if base == 1 {
@@ -1102,29 +1086,11 @@ pub fn build(
         .into_iter()
         .filter(|e| e["kind"] == "command" && int(&e["cmd"]) & 0xF == 0 && Some(&e["dest"]) == run_alias.as_ref())
         .collect();
-    let mut sidesteps = Vec::new();
-    for e in donor_list(JUMPS[0].1[0] as i64) {
-        let sub = ctx.shared_cancels.iter().skip(int(&e["dest"]) as usize).take_while(|s| s["kind"] != "return");
-        let each: Vec<Value> = if e["kind"] == "call" { sub.cloned().collect() } else { vec![e] };
-        sidesteps.extend(
-            each.into_iter().filter(|e| e["kind"] == "command" && int(&e["cmd"]) & 0xF == 0 && int(&e["win_end"]) <= 8),
-        );
-    }
     // command lists of the transplanted moves
     for &r in &moves {
         let m = int(&out["aliases"][alias_of[&r] as usize]["move"]) as usize;
         out["moves"][m]["cancel_start"] = json!(cancels.len());
         let lst = convert_list(r, false)?;
-        // (up let go of at once is Tekken 3's sidestep, not in Tekken 2: the donor's jump's entries without a button
-        // go after the jump's own attacks)
-        if Some(r) == t2.slot(JUMPS[0].0)? {
-            let (buttons, rest): (Vec<Value>, Vec<Value>) =
-                lst.into_iter().partition(|e| int(&e["cmd"]) & 0xC00F != 0 && e["kind"] != "end");
-            cancels.extend(buttons);
-            cancels.extend(sidesteps.iter().cloned());
-            cancels.extend(rest);
-            continue;
-        }
         let run = if dashes.contains(&r) { run.as_slice() } else { &[] };
         if !walks.contains(&r) {
             cancels.extend(run.iter().cloned());
@@ -1148,14 +1114,6 @@ pub fn build(
                 .map(|x| (*x).clone()),
         );
         cancels.extend(end.iter().cloned());
-    }
-    // what goes into a jump of Tekken 3's goes into Tekken 2's
-    for (slot, aliases) in JUMPS {
-        if let Some(a) = t2.slot(slot)?.and_then(|r| alias_of.get(&r)) {
-            for &k in aliases {
-                out["aliases"][k] = out["aliases"][*a as usize].clone();
-            }
-        }
     }
     // throws: the donor's 1+3 / 2+4 attempts (their motion and timing), connecting to the Tekken 2 throws
     add_throws(ctx, t2, donor, &mut out, &mut cancels, own_motions, throw_victims, &moves)?;
@@ -1331,9 +1289,7 @@ fn donor_moves_off(
     // the votes (lying states have none: Tekken 2's ground moves are not taken)
     let t2_cells = t2_lists.each_ref().map(|l| first_cells(l, 0, &[]));
     let t2_answer = |crouching: bool, d: i64, b: i64| {
-        // (0x10B, a kick not just done, is the first of u/b+4's two)
-        let mut cells = t2_cells[usize::from(crouching)].iter();
-        let cell = cells.find(|c| c.1 == d && c.2 == b && matches!(int(&c.0["cond"]), 0 | 0x10B));
+        let cell = t2_cells[usize::from(crouching)].iter().find(|c| c.1 == d && c.2 == b && int(&c.0["cond"]) == 0);
         cell.map(|c| int(&c.0["dest"])).filter(|&a| a != NEUTRAL)
     };
     let played: BTreeSet<i64> = arr(&out["aliases"])
