@@ -212,7 +212,7 @@ Tekken 2's select face (record 19).
     | 0x19, 0x1B / 0x1A | the next frame while the active ones are ahead, else 0x00 | 0x14 / 0x15 |
 
     0x0F and 0x10 turn over the frames before the first active one, 16 without any; 0x15 and 0x16 over the same, at
-    least 1. None of them moves the fighter: the jump that Tekken 3's 0x10 has needs a jump window.
+    least 1. None of them moves the fighter: OpenKumite leaves out the leap that Tekken 3's 0x10 has in a jump window.
   - The next move (+0xC) 0 is none: the entry that is always taken (input 0x10, no condition) or END says where it
     goes on. A throw's victim ends on the lying motion its own last move names, face up or down, and the thrower's
     second part (King getting up from his long throws) is his own move.
@@ -254,7 +254,12 @@ Tekken 2's select face (record 19).
   - Win poses: slots 0x19B..0x19E, picked by a held □ / △ / × / ○ (0x8006752C; pad 0x800D2D0C / 0x2D0E), become
     Tekken 3's 0xD67..0xD6A with their voice scripts and timed properties. Tekken 2 has no intros (slot 0, a round's first move, is the
     stance's motion): Tekken 3's intro aliases 0..2 are the stance.
-  - Jump attacks (byte +0x13 = 9) are taken with Tekken 3's airborne posture; plain jumps stay the donor's.
+  - Jumps: a move's bytes +0x13 / +0x14 are its first and last frame in the air (+0x15 the frame it holds), its s16
+    +0x16 the way along its facing there, in 1/256 a frame, negative forward: Tekken 3's +0x25..+0x27 and +0x16, taken
+    for every move, so a jump attack goes the way it is done in. Up, up-forward and up-back (slots 0x1EF, 0x1F1,
+    0x1F3; each fighter's own, frames 9-53) are Tekken 2's; any other direction in their first 8 frames makes them the
+    low jumps 0x6D..0x6F (9-33). Each has its own attacks by frame. Up let go of at once stays Tekken 3's sidestep,
+    which Tekken 2 has not; so do the jumps with the back turned. Tekken 3's aliases 0x7F..0x83 and 0x87 are these too.
   - Movement: f / b / the dashes into a move that is not an attack track as Tekken 3's walks (transition 0x18). The
     dashes (where a kept f,f leads) take the donor dash's entries into the run (Tekken 2's own run, dash entry cond
     0x08, is left out), so a run goes into the Ultimate Tackle; a backdash leaves out the donor's walk back (held back
