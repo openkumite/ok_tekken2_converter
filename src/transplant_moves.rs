@@ -19,7 +19,7 @@
 //!
 //! Not taken from Tekken 2 yet: entries with a condition Tekken 3 has no match for (`cond3`), plain jumps, timed properties and the hit reactions (the closest donor attack's are used).
 
-use crate::export_characters::{BLOCK0, Decoder, Disc, off};
+use crate::export_characters::{BLOCK0, Decoder, Disc, Trig, clip_tracks, off};
 use crate::transplant::T2_TO_T3;
 use anyhow::{Context, Result, anyhow, bail};
 use serde_json::{Map, Value, json};
@@ -40,10 +40,6 @@ fn prop_op(op: u8) -> Option<i64> {
         5 => Some(0x0A),
         _ => None,
     }
-}
-/// Tekken 2's lying slots -> Tekken 3's down aliases (face up, down)
-fn down(slot: i16) -> i64 {
-    if slot == 14 { 167 } else { 153 }
 }
 pub const EXE: u32 = 0x8000F800; // RAM address - file offset
 const ALIAS_BASE: usize = 0x1000; // aliases of the transplanted moves (Tekken 3's table has 4023)
@@ -95,6 +91,32 @@ fn cond3(c: u8) -> Option<i64> {
         0x35 => Some(0x10D),
         0x36 => Some(0x10E),
         _ => None,
+    }
+}
+
+/// How a move takes over (an entry's transition, the jump table 0x8004E3D0 of 0x800690A8) -> Tekken 3's (0x80019D40):
+/// 0x00 faces the opponent; 0x06 goes on at the next frame, 0x07 with the frame kept (a move's parts share their
+/// motion); 0x02, 0x0A, 0x1F start it, the turn of the move left added; 0x0B, 0x0C play it backwards; 0x0E turns to the
+/// opponent's side; 0x0F..=0x11 turn round first (the back turned); 0x12, 0x13 are attacks, held to 30 degrees and
+/// following the opponent; 0x15, 0x16 turn to him; 0x17..=0x1B, 0x20 go on, 0x18 turned round. The others start it.
+fn transition3(tr: u8) -> i64 {
+    match tr & 0x7F {
+        0x00 => 0,
+        0x06 | 0x17 | 0x20 => 2,
+        0x07 => 0x11,
+        0x0B => 7,
+        0x0C => 8,
+        0x0E => 0xB,
+        0x0F | 0x10 => 0x90,
+        0x11 => 0x8E,
+        0x12 => 0xC,
+        0x13 => 0xE,
+        0x14 => 0xF,
+        0x15 | 0x16 => 0x10,
+        0x18 => 0x82,
+        0x19 | 0x1B => 0x14,
+        0x1A => 0x15,
+        _ => 6,
     }
 }
 
@@ -262,7 +284,9 @@ pub struct Fields {
     pub damage: u8,
     pub damage_flags: u8,
     pub frames: u8,
-    pub jump: u16,
+    /// The body's turn at the move's end (65536 a turn), as Tekken 3's in its next-move word: a victim thrown over
+    /// lies with its feet away, and the lying move after it faces half a turn on.
+    pub turn: u16,
     pub air: bool,
     pub reaction: i16,
     pub active: (u8, u8),
@@ -273,7 +297,7 @@ pub struct Fields {
 impl Fields {
     fn source(&self, r: Mv) -> Value {
         json!({"t2": r.json(), "posture": self.posture, "mask": self.mask, "next": self.next, "damage": self.damage,
-               "damage_flags": self.damage_flags, "frames": self.frames, "jump": self.jump, "air": self.air,
+               "damage_flags": self.damage_flags, "frames": self.frames, "turn": self.turn, "air": self.air,
                "reaction": self.reaction, "active": [self.active.0, self.active.1], "bone": self.bone,
                "properties": self.properties})
     }
@@ -382,7 +406,7 @@ impl<'a> T2Set<'a> {
             damage: u8at(0xE)?,
             damage_flags: u8at(0xF)?,
             frames: u8at(0x14)?,
-            jump: u16at(b, 0x10)?,
+            turn: u16at(b, 0x10)?,
             air: u8at(0x13)? == 9,
             reaction: i16at(b, 0x20)?,
             active: (u8at(0x23)?, u8at(0x24)?),
@@ -500,7 +524,11 @@ fn reachable(t2: &T2Set, start: Mv) -> Result<Vec<Mv>> {
         // (an attack's: a walk's or a dash's go on as the donor's movement does; a lying one is Tekken 3's down,
         // `lying_alias`)
         let f = t2.fields(r)?;
-        let attack = f.active.0 != 0;
+        // (or what goes on to another move of the fighter's own: Kazuya's crouch dash; not the walks' slots 0x1AE, 0x1B0)
+        let own = !matches!(f.next, 0 | 0x1AE | 0x1B0)
+            && (0..0x703).contains(&f.next)
+            && t2.slot(f.next as i64)?.is_some_and(|to| !to.common);
+        let attack = f.active.0 != 0 || own;
         let mut to = if attack { vec![(f.next as i64, false)] } else { vec![] };
         for ent in t2.entries(r)? {
             if (ent.0 == 0xFFFF && attack) || (ent.0 != 0xFFFF && keep_entry(t2, &ent)) {
@@ -527,6 +555,29 @@ fn lying_alias(t2: &T2Set, slot: i64) -> Result<Option<i64>> {
     let Some(r) = t2.slot(slot)? else { return Ok(None) };
     let p = t2.fields(r)?.posture;
     Ok((p & 0x40 != 0).then_some(if p & 0x80 != 0 { 167 } else { 153 }))
+}
+
+/// The turn move `r` ends with ([`lying_turn`]).
+fn end_turn(t2: &T2Set, r: Mv) -> Result<u16> {
+    let f = t2.fields(r)?;
+    lying_turn(t2, f.next as i64, f.turn)
+}
+
+/// The turn a move ends with, toward the Tekken 3 lying move its lying one (`slot`) gives way to: Tekken 3's lie with the
+/// head away from the opponent, as Tekken 2's shared ones; Kuma's own lie the other way round, which is added.
+fn lying_turn(t2: &T2Set, slot: i64, turn: u16) -> Result<u16> {
+    let Some(r) = t2.slot(slot)? else { return Ok(turn) };
+    if lying_alias(t2, slot)?.is_none() {
+        return Ok(turn);
+    }
+    let buf = if r.common { common_motions(t2) } else { &t2.mv[..] };
+    let frames = Decoder::new(&t2.d.exe, buf).decode(buf, t2.motion(r)? as usize)?;
+    let (rot, _) = clip_tracks(&Trig::new(t2.d)?, frames.get(..1).context("an empty motion")?);
+    let [x, y, z, w] = *rot[0].first().context("a motion without its hips")?;
+    // (the body's own up, from above)
+    let (ux, uz) = (2.0 * (x * y - w * z), 2.0 * (y * z + w * x));
+    let quarters = (f64::atan2(ux, -uz) / std::f64::consts::FRAC_PI_2).round() as i64;
+    Ok(turn.wrapping_add((quarters.rem_euclid(4) * 0x4000) as u16))
 }
 
 /// (stance move, transplanted moves): the attacks and the system moves they pass through.
@@ -558,6 +609,7 @@ pub fn common_moves(t2: &T2Set) -> Result<Vec<Mv>> {
         let victim = t2.reaction_entry(t2.fields(r)?.reaction)?[17] as i64;
         let Some(v) = (if victim > 0 { t2.slot(victim)? } else { None }) else { continue };
         out.extend([r, v]);
+        out.extend(getting_up(t2, r)?);
         for e in t2.entries(r)?.into_iter().filter(|e| e.0 != 0xFFFF && e.2 == 0 && t2.gate(e.1)) {
             throws.extend(t2.slot(e.4 as i64)?);
         }
@@ -834,7 +886,7 @@ pub fn build(
             let (cmd, _req, cond, param, dest, tr, ws, we, tk) = ent;
             if cmd == 0xFFFF {
                 let a = dest_alias(dest as i64)?;
-                lst.push(end_entry(a.unwrap_or(NEUTRAL), ws, we, tk, 6 | (tr & 0x80) as i64));
+                lst.push(end_entry(a.unwrap_or(NEUTRAL), ws, we, tk, transition3(tr)));
                 break;
             }
             if !keep_entry(t2, &ent) {
@@ -848,10 +900,6 @@ pub fn build(
             let Some(a) = dest_alias(dest as i64)? else {
                 continue;
             };
-            let attack = match t2.slot(dest as i64)? {
-                Some(to) => t2.fields(to)?.active.0 != 0,
-                None => false,
-            };
             let (kind, c3) = match cmd {
                 0xFFFE => ("dash", 0xC001),
                 0xFFFD => ("backdash", 0xC002),
@@ -859,18 +907,16 @@ pub fn build(
                 _ => ("command", cmd as i64),
             };
             // walks and dashes track the opponent as Tekken 3's do (0x18, mode 8: they turn to face him)
-            let walk = !attack && cond == 0 && matches!(cmd, 0x410 | 0x110 | 0xFFFE | 0xFFFD);
-            let t = if attack {
-                12
-            } else if walk {
-                0x18
-            } else {
-                6
-            };
+            let t = transition3(tr);
+            let walk = cond == 0
+                && matches!(cmd, 0x410 | 0x110 | 0xFFFE | 0xFFFD)
+                && !matches!(t, 2 | 0x11)
+                && t2.slot(dest as i64)?.map(|to| t2.fields(to)).transpose()?.is_none_or(|f| f.active.0 == 0);
+            let t = if walk { 0x18 } else { t };
             lst.push(
                 json!({"cmd": c3, "kind": kind, "input": input_name(cmd), "req": 0, "cond": cond3(cond).unwrap_or(0),
                             "param": param, "dest": a, "win_start": ws, "win_end": we, "exec": tk,
-                            "transition": t | (tr & 0x80) as i64}),
+                            "transition": t}),
             );
         }
         if lst.last().is_none_or(|e| e["kind"] != "end") {
@@ -888,9 +934,16 @@ pub fn build(
         let level = if a0 != 0 { hit_level(f.mask) } else { ("none", 0, 0) };
         let arm = arm_bone(f.bone);
         let n_moves = arr(&out["moves"]).len();
-        let next = dest_alias(f.next as i64)?.filter(|a| *a != 0).unwrap_or(NEUTRAL);
+        // (slot 0: none, an entry takes over before the end, the one without an input or the END's)
+        let slot = if f.next != 0 {
+            f.next as i64
+        } else {
+            let own = t2.entries(r)?;
+            own.iter().find(|e| e.0 == 0xFFFF || e.0 == 0x10 && e.2 == 0 && t2.gate(e.1)).map_or(0, |e| e.4 as i64)
+        };
+        let next = dest_alias(slot)?.filter(|a| *a != 0).unwrap_or(NEUTRAL);
         let mut mv = json!({"index": n_moves, "anim": clip, "frames": nframes, "motion_tag": n_moves,
-                            "next": {"alias": next, "hi": 0}, "damage": if a0 != 0 { f.damage } else { 0 },
+                            "next": {"alias": next, "hi": if (0x1000..0x1400).contains(&next) { f.turn } else { lying_turn(t2, slot, f.turn)? }}, "damage": if a0 != 0 { f.damage } else { 0 },
                             "damage_type": 0, "air_drift": 0, "active": if a0 != 0 { [a0, a1] } else { [0, 0] }, "hitstop": 0,
                             "reaction": {"index": 0, "table": "reactions"}, "close_range": 0,
                             "flags24": {"raw": 0x70000000, "camera_script": 0}, "bytes_18": {}, "timers": timers(t2, r)?, "source": f.source(r)});
@@ -1082,6 +1135,9 @@ pub fn build(
         let mv = obj(&mut out["moves"][m])?;
         mv.insert("anim".into(), json!(clip));
         mv.insert("frames".into(), json!(motion_frames(t2, r)?));
+        if let Some(next) = mv.get_mut("next") {
+            next["hi"] = json!(end_turn(t2, r)?);
+        }
         mv.insert("sounds".into(), json!(sounds));
         mv.shift_remove("property_list");
         // (its own timed properties: P.Jack's flight's dust)
@@ -1713,6 +1769,17 @@ fn connect_of(t2: &T2Set, attempt: Mv) -> Result<Option<Mv>> {
     Ok(None)
 }
 
+/// The move a throw's `r` goes on to by itself, when it is the thrower's own up to the stance: King lies beside his
+/// victim after his longer throws and gets up.
+fn getting_up(t2: &T2Set, r: Mv) -> Result<Option<Mv>> {
+    let next = t2.fields(r)?.next as i64;
+    if matches!(next, 0 | 1 | 3) || !(0..0x703).contains(&next) {
+        return Ok(None);
+    }
+    let Some(to) = t2.slot(next)?.filter(|to| !to.common) else { return Ok(None) };
+    Ok(matches!(t2.fields(to)?.next, 1 | 3).then_some(to))
+}
+
 /// What makes a fighter's Tekken 2 throws.
 struct Throws<'a> {
     t2: &'a T2Set<'a>,
@@ -1742,10 +1809,38 @@ fn escape_cond(cond: u8) -> Option<i64> {
 }
 
 impl Throws<'_> {
-    /// Where a throw's move goes on by itself (its END's slot): lying, or the stance.
-    fn ends(&self, r: Mv) -> Result<i64> {
-        let end = self.t2.entries(r)?.into_iter().find(|e| e.0 == 0xFFFF).map(|e| e.4 as i64);
-        Ok(end.map(|k| lying_alias(self.t2, k)).transpose()?.flatten().unwrap_or(NEUTRAL))
+    /// Where a throw's move goes on by itself (its END's slot): its next part ([`getting_up`]), lying, or the stance.
+    fn ends(&mut self, ctx: &mut Ctx, out: &mut Value, cancels: &mut Vec<Value>, r: Mv) -> Result<i64> {
+        let t2 = self.t2;
+        if let Some(to) = getting_up(t2, r)? {
+            return match self.made.get(&to) {
+                Some(&a) => Ok(a),
+                None => self.getting_up_move(ctx, out, cancels, to),
+            };
+        }
+        let end = t2.entries(r)?.into_iter().find(|e| e.0 == 0xFFFF).map(|e| e.4 as i64);
+        Ok(end.map(|k| lying_alias(t2, k)).transpose()?.flatten().unwrap_or(NEUTRAL))
+    }
+
+    /// The thrower's part after its throw (`r`), played to its end and back to the stance.
+    fn getting_up_move(&mut self, ctx: &mut Ctx, out: &mut Value, cancels: &mut Vec<Value>, r: Mv) -> Result<i64> {
+        let t2 = self.t2;
+        let f = t2.fields(r)?;
+        let n = arr(&out["moves"]).len();
+        let posture =
+            if f.posture & 0x40 != 0 { self.donor_victim["posture"].clone() } else { json!({"raw": 0x842, "base": 2}) };
+        let mv = json!({"anim": clip_name(t2, r, self.own_motions)?, "frames": motion_frames(t2, r)?, "motion_tag": n,
+                        "posture": posture, "attack_mask": {"raw": 0, "mask": 0, "level": 0, "level_name": "none"},
+                        "next": {"alias": NEUTRAL, "hi": f.turn}, "damage": 0, "damage_type": 0, "air_drift": 0, "active": [0, 0],
+                        "hitstop": 0, "reaction": {"index": 0, "table": "reactions"}, "close_range": 0,
+                        "flags24": {"raw": 0x30000000, "camera_script": 0}, "bytes_18": {}, "cancel_start": cancels.len(),
+                        "properties": t3_properties(t2, r, 0)?, "sounds": voice_entries(ctx, t2, r, 0)?, "source": f.source(r)});
+        cancels.push(end_entry(NEUTRAL, 0, 0, 0, 6));
+        let i = add_move(out, mv)?;
+        let a = new_alias(out)?;
+        out["aliases"][a] = json!({"bank": "own", "move": i});
+        self.made.insert(r, a as i64);
+        Ok(a as i64)
     }
 
     /// The thrower's move `r` with its victim's (what the thrower's list breaks it with is the victim's to press), and
@@ -1767,14 +1862,18 @@ impl Throws<'_> {
         let clip = clip_name(t2, r, own_motions)?;
         let vslot = t2.reaction_entry(f.reaction)?[17];
         let v = t2.slot(vslot as i64)?.context("a throw without its victim's move")?;
-        // the victim's move: the thrower's Tekken 2 motion for it, lying at the end (face up / down)
+        // the victim's move: the thrower's Tekken 2 motion for it, lying at the end (face up / down), or on its feet
         let vf = t2.fields(v)?;
+        let vends = match vf.next {
+            1 | 3 => NEUTRAL,
+            k => lying_alias(t2, k as i64)?.unwrap_or(153),
+        };
         let mut vmv = self.donor_victim.clone();
         let n_moves = arr(&out["moves"]).len();
         let o = obj(&mut vmv)?;
         o.insert("anim".into(), json!(clip_name(t2, v, own_motions)?));
         o.insert("frames".into(), json!(motion_frames(t2, v)?));
-        o.insert("next".into(), json!({"alias": down(vf.next), "hi": 0}));
+        o.insert("next".into(), json!({"alias": vends, "hi": lying_turn(t2, vf.next as i64, vf.turn)?}));
         o.insert("properties".into(), json!(t3_properties(t2, v, 0)?));
         o.insert("motion_tag".into(), json!(n_moves));
         o.insert("source".into(), vf.source(v));
@@ -1785,7 +1884,7 @@ impl Throws<'_> {
                 cancels.push(c);
             }
         }
-        cancels.push(end_entry(down(vf.next), 0, 0, 0, 6));
+        cancels.push(end_entry(vends, 0, 0, 0, 6));
         // (its alias apart from every other set's: a victim plays its own set's alias of that number first, 0x8002D75C)
         let va = VICTIM_ALIASES + throw_victims.len();
         let aliases = self::list(&mut out["aliases"])?;
@@ -1799,10 +1898,11 @@ impl Throws<'_> {
         let n_moves = arr(&out["moves"]).len();
         let props = t3_properties(t2, r, f.damage as i64)?;
         let sounds = voice_entries(ctx, t2, r, f.damage as i64)?;
-        let ends = self.ends(r)?;
+        let ends = self.ends(ctx, out, cancels, r)?;
+        let hi = if getting_up(t2, r)?.is_some() { f.turn } else { end_turn(t2, r)? };
         let tmv = json!({"anim": clip, "frames": motion_frames(t2, r)?, "motion_tag": n_moves,
                          "posture": {"raw": 0x842, "base": 2}, "attack_mask": {"raw": 0x800, "mask": 0x800, "level": 8, "level_name": "throw_link"},
-                         "next": {"alias": ends, "hi": 0}, "damage": 0, "damage_type": 0, "air_drift": 0, "active": [0, 0],
+                         "next": {"alias": ends, "hi": hi}, "damage": 0, "damage_type": 0, "air_drift": 0, "active": [0, 0],
                          "hitstop": 0, "reaction": {"index": throw_victims.len() - 1, "table": "throw_victims"}, "close_range": 0,
                          "flags24": {"raw": 0x30000000, "camera_script": 0}, "bytes_18": {},
                          "properties": props, "sounds": sounds, "source": f.source(r)});
