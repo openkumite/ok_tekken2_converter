@@ -278,11 +278,20 @@ Tekken 2's select face (record 19).
     motion's family (0x8004E1F0): Tekken 3's 0x45..0x4B in another order. Only Nina and Anna use them (b+1+4, b+2+3:
     slot 0x2A1 then 0x2A2, caught on its frames 1-10): 0x3B's four throws by limb are taken as 0x49; those 0x3C and
     0x3D pick for some Tekken 2 attacks are not. The throw's damage is Tekken 3's (half the attack's + 25).
-  - Hit reactions: each attack takes the reaction of the donor's closest attack with the same outcome. The
-    outcome is the front standing victim of its Tekken 2 reaction (slot 7): lying (posture & 7 = 4) = knocked
-    down or launched, else a hit. Level and limb decide among those, then a hit's damage, a knockdown's height: the
-    highest the victim's root goes (Tekken 2 motion channel 1; the donor victim clip's root), so a fall stays a fall
-    (Kuma's Double Hammer: 1046 mm, not a 2.1 m launcher's).
+  - Hit reactions: Tekken 2's own (`transplant_moves/reactions.rs`). An attack's +0x20 is an entry of 0x8003E5B4, 18
+    s16: [0] the pushback's angle and [1] its curve, [2] / [3] on a counter hit, [4] / [5] on a lying victim, [6] the
+    curve when blocked; then the victim's slots, standing [7] front, [8] back, [9] counter hit, [10] block, [11]..[14]
+    the same crouching, [15] lying face up, [16] face down, [17] thrown (0x800689E8). There are no sides: within a
+    quarter turn it is the front. The curves are at 0x8003E1DC + 2 * the number: frames at a constant speed, the speed,
+    8 impulses, as Tekken 3's.
+    - reactions.json gets the entries behind Tekken 3's (`original_count`), the same for every fighter, their curves
+      as 10000 + the number. Their victims are aliases from 0x1C00 on, one for each slot in use, in every Tekken 2 set
+      that has the slot's move; a victim without it plays the attacker's (0x80067234), a Tekken 3 fighter always.
+    - The moves: a fall's window in the air and the frame it holds until it lands are its bytes +0x13..+0x15 (as
+      Tekken 3's +0x25..+0x27; Tekken 3 kept the fall 0x12 as its common_178, the same bytes). What a fall can do as it
+      lands and a stagger's guarding again are Tekken 3's, at Tekken 2's frames.
+    - A hit in the air and a K.O.'s collapse stay Tekken 3's: the juggles are its system's. The donor's closest attack
+      with the same outcome still gives the hit stop and the sounds.
 - **Arenas:** their Tekken 2 home stages become OpenKumite's stages 30 (Kazuya's, T2 stage 22) and 31 (Jun's,
   T2 stage 3), their home stages. `export_stages.convert(port=True)` writes the panorama and fills as a 'sky' drum
   that OpenKumite centres on the camera and draws first. The floor map is laid 3 x 3 times and clipped by OpenKumite

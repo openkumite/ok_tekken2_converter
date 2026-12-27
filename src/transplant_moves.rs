@@ -29,6 +29,8 @@ const COMMON: u32 = 0x80042864;
 pub const COMMON_MOTIONS: u32 = 0x800D660C;
 const SHARED: u32 = 0x80047488;
 const REACTIONS: u32 = 0x8003E5B4;
+pub mod reactions;
+
 const THROW_ATTEMPTS: [(u32, i64); 2] = [(0x299, 0x5), (0x29A, 0xA)]; // Tekken 2 slots of the 1+3 / 2+4 throw attempts -> Tekken 3 command
 // Tekken 2 property ops -> Tekken 3 (docs/reference/tekken3/move-properties.md §4): 3 effect at a bone, 1 effect at own bone,
 // 5 the dust at a bone (Tekken 3's 0x0A, kind 3: P.Jack's flight's jets at his feet, 14 / 17, its only use), 0 (arg 4) the
@@ -639,6 +641,8 @@ pub struct Ctx<'a> {
     pub voice_index: BTreeMap<u16, i64>,
     /// sound.json sfx_table.t2_system.start: Tekken 2 bank-2 sound n is the entry start + n
     pub system_start: i64,
+    /// the hit reactions of the Tekken 2 fighters
+    pub reactions: &'a reactions::Reactions,
     /// Tekken 2 voice script id -> the port's sound.json script index
     pub script: Option<&'a mut dyn FnMut(u16) -> Result<Option<i64>>>,
 }
@@ -969,6 +973,9 @@ pub fn build(
                     mv[k] = x.clone();
                 }
             }
+            // (its own reaction; Tekken 2 has none for a hit from close by)
+            let ri = ctx.reactions.index(f.reaction).context("an attack without its reaction")?;
+            (mv["reaction"], mv["close_range"]) = (json!({"index": ri, "table": "reactions"}), json!(0));
             let clip = clip.clone().context("an attack without its clip")?;
             let b: [u8; 4] = t2.raw(r).get(0x25..0x29).context("a short move")?.try_into()?;
             let frames = match beam_kind(t2, r)? {
@@ -1110,6 +1117,8 @@ pub fn build(
     }
     // throws: the donor's 1+3 / 2+4 attempts (their motion and timing), connecting to the Tekken 2 throws
     add_throws(ctx, t2, donor, &mut out, &mut cancels, own_motions, throw_victims, &moves)?;
+    let reactions = ctx.reactions;
+    reactions.add(ctx, t2, &mut out, &mut cancels, own_motions)?;
     // the stance: the Tekken 2 commands first, then the donor's list
     out["moves"][neutral_move]["cancel_start"] = json!(cancels.len());
     let (motions, t2_first): (Vec<Value>, Vec<Value>) = t2_first.into_iter().partition(is_motion);

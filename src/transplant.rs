@@ -1674,6 +1674,20 @@ fn purge(ctx: &Ctx, fighters: &[Fighter]) -> Result<()> {
     Ok(())
 }
 
+/// The hit reactions the Tekken 2 fighters' attacks have, into reactions.json behind Tekken 3's own.
+fn transplant_reactions(disc: &Disc, assets: &dyn Vfs, fighters: &[Fighter]) -> Result<tm::reactions::Reactions> {
+    let path = "gamedata/reactions.json";
+    let mut json = load_json(assets, path)?;
+    let n = arr(&json["entries"]).len();
+    let base = int(obj(&mut json)?.entry("original_count").or_insert(json!(n))) as usize;
+    let sets = || fighters.iter().filter_map(|f| Some((*f.blocks.first()?, *f.t2ids.first()?)));
+    let reactions = tm::reactions::Reactions::new(disc, sets(), base)?;
+    let (block, ch) = sets().next().context("no Tekken 2 fighters")?;
+    reactions.write(&tm::T2Set::new(disc, block, ch)?, &mut json)?;
+    write_json(assets, path, &json, pyjson::COMPACT)?;
+    Ok(reactions)
+}
+
 /// One fighter's costume (block): its glb (model, Tekken 2 motions, the donor's motions) and its move set,
 /// registered in the port's index and roster.
 #[allow(clippy::too_many_arguments)]
@@ -1685,6 +1699,7 @@ fn transplant_fighter(
     videos: &dyn Vfs,
     f: &Fighter,
     block: usize,
+    hits: &tm::reactions::Reactions,
     tmp: &str,
 ) -> Result<usize> {
     let (name, cid, home) = (&f.name, f.cid, f.home);
@@ -1706,7 +1721,8 @@ fn transplant_fighter(
     let common = &disc.exe[off(tm::COMMON_MOTIONS).min(disc.exe.len())..];
     let mut dec = t2::Decoder::new(&disc.exe, common);
     let mut extra: Vec<Clip> = Vec::new();
-    for r in tm::common_moves(&t2set)? {
+    let clips: BTreeSet<tm::Mv> = tm::common_moves(&t2set)?.into_iter().chain(hits.common_moves(&t2set)?).collect();
+    for r in clips {
         let o = t2set.motion(r)? as usize;
         let (rot, root) = t2::clip_tracks(&trig, &dec.decode(common, o)?);
         let rots = rot.into_iter().enumerate().map(|(k, v)| (BONE_NAMES[k].to_string(), v)).collect();
@@ -1735,6 +1751,9 @@ fn transplant_fighter(
                 }
             }
         }
+    }
+    for r in hits.guards(&t2set)? {
+        guard.extend(tm::clip_name(&t2set, r, &own)?);
     }
     let mut air = HashMap::new();
     for &r in std::iter::once(&stance).chain(&moves) {
@@ -1779,6 +1798,7 @@ fn transplant_fighter(
         common_cancels: arr(&common_cancels).to_vec(),
         voice_index: voice_index.clone(),
         system_start,
+        reactions: hits,
         script: Some(&mut script),
     };
     let mut world = posed(assets, &glb)?;
@@ -2046,10 +2066,11 @@ pub fn run_from(
                 ctx.log(&format!("stage_{sid:02}.glb {}", stage.2));
             }
         }
+        let reactions = transplant_reactions(disc, assets, &fighters)?;
         for f in &fighters {
             for (&b, name) in f.blocks.iter().zip(&f.costume_names) {
                 if only.is_none_or(|o| o.contains(&b)) {
-                    let n = transplant_fighter(disc, src, media, assets, videos, f, b, TMP)
+                    let n = transplant_fighter(disc, src, media, assets, videos, f, b, &reactions, TMP)
                         .with_context(|| format!("{name} (block {b})"))?;
                     ctx.log(&format!("model_{:03}.glb {name} (block {b}): {n} moves from Tekken 2", 900 + b));
                 }
