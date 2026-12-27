@@ -216,6 +216,12 @@ Tekken 2's select face (record 19).
   - The next move (+0xC) 0 is none: the entry that is always taken (input 0x10, no condition) or END says where it
     goes on. A throw's victim ends on the lying motion its own last move names, face up or down, and the thrower's
     second part (King getting up from his long throws) is his own move.
+  - A throw's follow-up part (0x80063AEC): with the thrower's transition 3 the victim gets 4 (its slot [17] of the
+    reaction entry), and neither moves its origin or its facing: the parts' motions are all in the space the throw
+    started in. With 1 (a throw's start) the victim gets 5, at its own place. With any other the victim is left alone:
+    P.Jack's last part (6) is a strike on the one he threw up.
+  - A victim's own next (slot): 1 / 3 the stance, 0x57 / 0x248 the crouch (Tekken 3's 0x28), a lying slot, else a
+    move of the thrower's (Wang's 0x137: it comes to a stand).
   - The reaction, sounds and flags come from the donor's closest attack (same level and limb).
   - Motion inputs (cmd 0xFFB3..0xFFF1, the jump table 0x8003DF74): each loads a sequence {u16 window, u16 steps:
     direction | buttons << 8 | any of them << 12, 0} for the matcher 0x80065F60, the same algorithm as Tekken 3's
