@@ -188,6 +188,34 @@ Tekken 2's select face (record 19).
     is not 0, none when all are 0 (0x8006A8CC: a dive's follow-through). Slots past the bones: 0x12 Yoshimitsu's sword
     (hand B, (100, -720, 0)) or Kunimitsu's knife (hand A, (100, 400, 0)), 0x13 the end of Roger's tail (0x80081FB0),
     0x14 the beam (below).
+  - Its turn (+0x10, 65536 a turn): how far the body has turned when the motion ends, added to the facing when the
+    next move starts it (types 0x02, 0x0A, 0x1F below). For a move that ends on the floor it is the angle between its
+    last pose and the shared lying motion, which lies with the head away from the opponent. Tekken 3's next word has
+    the same, with the same sense. Kuma's own lying motion lies the other way round: a half turn is added.
+  - How a move takes over (an entry's +8, the jump table 0x8004E3D0 of 0x800690A8, on the fighter's +0xC6) → Tekken 3's
+    (0x80019D40), `transition3`:
+
+    | Type | Tekken 2's handler | Tekken 3's |
+    |---|---|---|
+    | 0x00 | frame 1, facing the opponent | 0 |
+    | 0x01, 0x03..0x05, 0x21..0x26 | throws, the hits' reactions | (0x21, 0x22, the reactions) |
+    | 0x02, 0x0A, 0x1F | frame 1, the turn of the move left added | 6 |
+    | 0x06, 0x17, 0x20 | the next frame: parts of a move that share its motion | 2 |
+    | 0x07 | only the move changes, the frame kept | 0x11 |
+    | 0x0B, 0x0C | played backwards, from the end or the frame before | 7, 8 |
+    | 0x0E | turns to the opponent's side in 16 frames | 0xB |
+    | 0x0F, 0x10 / 0x11 | turned round first: the attacks with the back turned (cond 0x19) | 0x90 / 0x8E |
+    | 0x12 | an attack (0x0E without active frames), at most 30 degrees toward the opponent | 0xC |
+    | 0x13 | an attack following the opponent | 0xE |
+    | 0x14 / 0x15, 0x16 | an attack; turned to the opponent by its first active frame | 0xF / 0x10 |
+    | 0x18 | the next frame, turned round | 0x82 |
+    | 0x19, 0x1B / 0x1A | the next frame while the active ones are ahead, else 0x00 | 0x14 / 0x15 |
+
+    0x0F and 0x10 turn over the frames before the first active one, 16 without any; 0x15 and 0x16 over the same, at
+    least 1. None of them moves the fighter: the jump that Tekken 3's 0x10 has needs a jump window.
+  - The next move (+0xC) 0 is none: the entry that is always taken (input 0x10, no condition) or END says where it
+    goes on. A throw's victim ends on the lying motion its own last move names, face up or down, and the thrower's
+    second part (King getting up from his long throws) is his own move.
   - The reaction, sounds and flags come from the donor's closest attack (same level and limb).
   - Motion inputs (cmd 0xFFB3..0xFFF1, the jump table 0x8003DF74): each loads a sequence {u16 window, u16 steps:
     direction | buttons << 8 | any of them << 12, 0} for the matcher 0x80065F60, the same algorithm as Tekken 3's
