@@ -1770,14 +1770,33 @@ fn connect_of(t2: &T2Set, attempt: Mv) -> Result<Option<Mv>> {
 }
 
 /// The move a throw's `r` goes on to by itself, when it is the thrower's own up to the stance: King lies beside his
-/// victim after his longer throws and gets up.
+/// victim after his longer throws and gets up. A part with a victim is a throw still ([`next_part`]).
 fn getting_up(t2: &T2Set, r: Mv) -> Result<Option<Mv>> {
     let next = t2.fields(r)?.next as i64;
     if matches!(next, 0 | 1 | 3) || !(0..0x703).contains(&next) {
         return Ok(None);
     }
     let Some(to) = t2.slot(next)?.filter(|to| !to.common) else { return Ok(None) };
-    Ok(matches!(t2.fields(to)?.next, 1 | 3).then_some(to))
+    Ok((matches!(t2.fields(to)?.next, 1 | 3) && !has_victim(t2, to)?).then_some(to))
+}
+
+/// The throw's part that a throw's `r` goes on to by itself: the first part may hold on, the next one hurt (King's
+/// front throw: 70 at the second).
+fn next_part(t2: &T2Set, r: Mv) -> Result<Option<Mv>> {
+    let next = t2.fields(r)?.next as i64;
+    if matches!(next, 0 | 1 | 3) || !(0..0x703).contains(&next) {
+        return Ok(None);
+    }
+    Ok(match t2.slot(next)? {
+        Some(to) if !to.common && to != r && has_victim(t2, to)? => Some(to),
+        _ => None,
+    })
+}
+
+/// Whether a move is a throw's: its reaction entry names its victim's move.
+fn has_victim(t2: &T2Set, r: Mv) -> Result<bool> {
+    let victim = t2.reaction_entry(t2.fields(r)?.reaction)?[17] as i64;
+    Ok(victim > 0 && t2.slot(victim)?.is_some())
 }
 
 /// What makes a fighter's Tekken 2 throws.
@@ -1809,7 +1828,7 @@ fn escape_cond(cond: u8) -> Option<i64> {
 }
 
 impl Throws<'_> {
-    /// Where a throw's move goes on by itself (its END's slot): its next part ([`getting_up`]), lying, or the stance.
+    /// Where a throw's move goes on by itself (its END's slot): his getting up ([`getting_up`]), lying, or the stance.
     fn ends(&mut self, ctx: &mut Ctx, out: &mut Value, cancels: &mut Vec<Value>, r: Mv) -> Result<i64> {
         let t2 = self.t2;
         if let Some(to) = getting_up(t2, r)? {
@@ -1918,14 +1937,24 @@ impl Throws<'_> {
             }
             let Some(to) = t2.slot(dest as i64)? else { continue };
             // (a throw's part names its victim's move; what does not is no throw)
-            let victim = t2.reaction_entry(t2.fields(to)?.reaction)?[17] as i64;
-            if victim <= 0 || t2.slot(victim)?.is_none() {
+            if !has_victim(t2, to)? {
                 continue;
             }
             let a = self.throw_move(ctx, out, cancels, throw_victims, to)?;
             let kind = if MOTIONS.contains(&cmd) { "sequence" } else { "command" };
             parts.push(json!({"cmd": cmd, "kind": kind, "input": input_name(cmd), "req": 0, "cond": 0, "param": 0,
                               "dest": a, "win_start": ws, "win_end": we, "exec": tk, "transition": 0x21}));
+        }
+        // (the part it goes on to by itself, when no entry says so)
+        if let Some(to) = next_part(t2, r)? {
+            let a = self.throw_move(ctx, out, cancels, throw_victims, to)?;
+            if parts.iter().all(|p| p["dest"] != a) {
+                let n = motion_frames(t2, r)? as i64;
+                parts.push(
+                    json!({"cmd": 0x10, "kind": "command", "input": input_name(0x10), "req": 0, "cond": 0, "param": 0,
+                                  "dest": a, "win_start": 1, "win_end": (n - 1).max(1), "exec": n, "transition": 0x21}),
+                );
+            }
         }
         out["moves"][i]["cancel_start"] = json!(cancels.len());
         cancels.extend(parts);

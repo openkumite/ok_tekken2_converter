@@ -53,7 +53,8 @@ pub const FORMAT: i64 = 1;
 /// conditions; the strike paths of a move's own four slots (weapons, the tail); Devil's and Angel's beam attacks.
 /// 21: Nina's and Anna's reversals. 22: the throws' and their victims' common motions (P.Jack's).
 /// 23: the moves' timers and the conditions on them.
-pub const INSTALL: i64 = 24;
+/// 24: how a move takes over from another, its turn and its end as Tekken 2 has them. 25: a throw's next part.
+pub const INSTALL: i64 = 25;
 /// What a pack's manifest names it.
 pub const KIND: &str = "t2";
 /// The disc's files a pack keeps (the pack's name, the disc's).
