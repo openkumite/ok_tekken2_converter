@@ -45,6 +45,7 @@ pub const EXE: u32 = 0x8000F800; // RAM address - file offset
 const ALIAS_BASE: usize = 0x1000; // aliases of the transplanted moves (Tekken 3's table has 4023)
 const VICTIM_ALIASES: usize = 0x1400; // + a throw victim's throw_victims entry: its alias, no other set's
 const NEUTRAL: i64 = 3; // Tekken 3's neutral alias
+const CROUCH: i64 = 0x28; // Tekken 3's crouch
 const BACKDASH: usize = 30; // Tekken 3's backdash alias (32 too, from farther off)
 const WIN_POSES: [usize; 4] = [0xD67, 0xD68, 0xD69, 0xD6A]; // Tekken 3's win pose aliases
 
@@ -1862,6 +1863,58 @@ impl Throws<'_> {
         Ok(a as i64)
     }
 
+    /// Where a victim's move goes on to: its feet, its crouch (slots 0x57, 0x248), lying, or a move of the thrower's for
+    /// it (slot 0x137: Wang's victim comes to a stand by itself).
+    fn victim_ends(
+        &mut self,
+        out: &mut Value,
+        cancels: &mut Vec<Value>,
+        throw_victims: &mut Vec<Value>,
+        v: Mv,
+    ) -> Result<i64> {
+        let t2 = self.t2;
+        let next = t2.fields(v)?.next as i64;
+        match next {
+            1 | 3 => return Ok(NEUTRAL),
+            0x57 | 0x248 => return Ok(CROUCH),
+            _ => {}
+        }
+        if let Some(a) = lying_alias(t2, next)? {
+            return Ok(a);
+        }
+        // (P.Jack's 0x1AD is every fighter's own run, cut by his strike on its first frame)
+        let own = if next == 0x1AD { None } else { t2.slot(next)?.filter(|to| !to.common && *to != v) };
+        let Some(to) = own.filter(|&to| t2.fields(to).is_ok_and(|f| matches!(f.next, 1 | 3))) else { return Ok(153) };
+        let f = t2.fields(to)?;
+        let n = arr(&out["moves"]).len();
+        let mut mv = self.donor_victim.clone();
+        let o = obj(&mut mv)?;
+        o.insert("anim".into(), json!(clip_name(t2, to, self.own_motions)?));
+        o.insert("frames".into(), json!(motion_frames(t2, to)?));
+        o.insert("posture".into(), json!({"raw": 0x842, "base": 2}));
+        o.insert("next".into(), json!({"alias": NEUTRAL, "hi": f.turn}));
+        o.insert("properties".into(), json!(t3_properties(t2, to, 0)?));
+        o.insert("motion_tag".into(), json!(n));
+        o.insert("source".into(), f.source(to));
+        o.insert("cancel_start".into(), json!(cancels.len()));
+        cancels.push(end_entry(NEUTRAL, 0, 0, 0, 6));
+        self.victim_alias(out, throw_victims, mv)
+    }
+
+    /// Adds a victim's move under an alias apart from every other set's (a victim plays its own set's alias of that
+    /// number first, 0x8002D75C).
+    fn victim_alias(&self, out: &mut Value, throw_victims: &mut Vec<Value>, mv: Value) -> Result<i64> {
+        let va = VICTIM_ALIASES + throw_victims.len();
+        let aliases = self::list(&mut out["aliases"])?;
+        if aliases.len() <= va {
+            aliases.resize(va + 1, json!({"bank": "none", "move": null}));
+        }
+        let vi = add_move(out, mv)?;
+        out["aliases"][va] = json!({"bank": "own", "move": vi});
+        throw_victims.push(json!(va));
+        Ok(va as i64)
+    }
+
     /// The thrower's move `r` with its victim's (what the thrower's list breaks it with is the victim's to press), and
     /// the parts its list goes on to on an input, each a throw again: -> its alias.
     fn throw_move(
@@ -1883,10 +1936,7 @@ impl Throws<'_> {
         let v = t2.slot(vslot as i64)?.context("a throw without its victim's move")?;
         // the victim's move: the thrower's Tekken 2 motion for it, lying at the end (face up / down), or on its feet
         let vf = t2.fields(v)?;
-        let vends = match vf.next {
-            1 | 3 => NEUTRAL,
-            k => lying_alias(t2, k as i64)?.unwrap_or(153),
-        };
+        let vends = self.victim_ends(out, cancels, throw_victims, v)?;
         let mut vmv = self.donor_victim.clone();
         let n_moves = arr(&out["moves"]).len();
         let o = obj(&mut vmv)?;
@@ -1904,15 +1954,8 @@ impl Throws<'_> {
             }
         }
         cancels.push(end_entry(vends, 0, 0, 0, 6));
-        // (its alias apart from every other set's: a victim plays its own set's alias of that number first, 0x8002D75C)
-        let va = VICTIM_ALIASES + throw_victims.len();
-        let aliases = self::list(&mut out["aliases"])?;
-        if aliases.len() <= va {
-            aliases.resize(va + 1, json!({"bank": "none", "move": null}));
-        }
-        let vi = add_move(out, vmv)?;
-        out["aliases"][va] = json!({"bank": "own", "move": vi});
-        throw_victims.push(json!(va));
+        self.victim_alias(out, throw_victims, vmv)?;
+        let victim_entry = throw_victims.len() - 1;
         // the thrower's move
         let n_moves = arr(&out["moves"]).len();
         let props = t3_properties(t2, r, f.damage as i64)?;
@@ -1922,7 +1965,7 @@ impl Throws<'_> {
         let tmv = json!({"anim": clip, "frames": motion_frames(t2, r)?, "motion_tag": n_moves,
                          "posture": {"raw": 0x842, "base": 2}, "attack_mask": {"raw": 0x800, "mask": 0x800, "level": 8, "level_name": "throw_link"},
                          "next": {"alias": ends, "hi": hi}, "damage": 0, "damage_type": 0, "air_drift": 0, "active": [0, 0],
-                         "hitstop": 0, "reaction": {"index": throw_victims.len() - 1, "table": "throw_victims"}, "close_range": 0,
+                         "hitstop": 0, "reaction": {"index": victim_entry, "table": "throw_victims"}, "close_range": 0,
                          "flags24": {"raw": 0x30000000, "camera_script": 0}, "bytes_18": {},
                          "properties": props, "sounds": sounds, "source": f.source(r)});
         let i = add_move(out, tmv)?;

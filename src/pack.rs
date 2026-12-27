@@ -54,7 +54,7 @@ pub const FORMAT: i64 = 1;
 /// 21: Nina's and Anna's reversals. 22: the throws' and their victims' common motions (P.Jack's).
 /// 23: the moves' timers and the conditions on them.
 /// 24: how a move takes over from another, its turn and its end as Tekken 2 has them. 25: a throw's next part.
-pub const INSTALL: i64 = 25;
+pub const INSTALL: i64 = 26;
 /// What a pack's manifest names it.
 pub const KIND: &str = "t2";
 /// The disc's files a pack keeps (the pack's name, the disc's).
